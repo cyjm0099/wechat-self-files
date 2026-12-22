@@ -1,0 +1,4 @@
+- insert:
+    - id: dsh-wechat-self
+      name: '@local/dsh-wechat-self'
+      config: {}

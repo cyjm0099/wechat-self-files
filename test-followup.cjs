@@ -1,0 +1,192 @@
+'use strict';
+// Exercise the listener, real file snapshots and linked plugin protocol with an isolated model and WeChat.
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const {identity,verified}=require('./channel.cjs'),{vault}=require('./local.cjs');
+const {processOne}=require('./remote.cjs'),{createSearch}=require('./global.cjs');
+const {extract}=require('./intent-bridge.cjs'),{layout}=require('./workspace.cjs');
+const drive=require('./drive.cjs'),{validPage}=require('./dsh-wechat/intent.cjs');
+global.fetch=()=>{throw Error('offline_only')};
+const base=fs.mkdtempSync(path.join(path.dirname(__dirname),'offline-dialog-')),w=layout(base,true);
+const account=identity({status:'confirmed',bot_token:'mock-only',ilink_user_id:'mine@im.wechat',ilink_bot_id:'robot@im.bot'});
+const store=vault(path.join(base,'private'),b=>Buffer.from(b));
+let now=Date.now()-8000,seq=500,checks=0,scans=0,prompts=0,reply,answer,expected,deadline=false,offline=false;
+const sent=[],requests=[];
+function ok(value){assert.ok(value);checks++}
+function msg(t,patch={}){
+  return {message_type:1,message_state:2,message_id:String(++seq),create_time_ms:++now,
+   from_user_id:account.owner,to_user_id:account.bot,context_token:'ctx'+seq,item_list:[{type:1,text_item:{text:t}}],...patch};
+}
+const first=verified(account,msg('pair'),'pair'),s={...first,enabled:true};store.save(first,null);store.save(s,first);
+const names=['大模型实习生.pdf','大模型实习生.docx','电气工程师.pdf','嵌入式实习生.pdf','电气工程师.docx','嵌入式实习生.docx','其他岗位.pdf'];
+const docs=names.map((name,i)=>{
+  const file=path.join(base,'私有姓名简历-'+name);
+  fs.writeFileSync(file,'sample-'+i+'x'.repeat(i));
+  return {name:path.basename(file),file,dir:base,size:fs.statSync(file).size,time:now-i*1000,key:drive.stamp(file)};
+});
+const engine={
+ scan(){scans++;return {items:docs,total:docs.length}},
+ recheck(f){ok(drive.stamp(f.file)===f.key);return f}
+};
+const channel={
+ async reply(a,text){ok(a.owner===account.owner&&a.context===expected&&text.length<=1600);reply=text},
+ async transmit(a,f,stage){
+  ok(a.owner===account.owner&&a.bot===account.bot&&a.context===expected);
+  for(const name of ['REQUESTING_UPLOAD','UPLOADING','SUBMITTING','SERVER_ACCEPTED'])stage(name);
+  sent.push(f.name);
+ }
+};
+async function main(){
+  const {scan}=await import('./dsh-wechat/index.js');
+  const signal=new AbortController().signal;
+  const ws={id:'ws',path:base,sessionIds:['existing']};
+  fs.writeFileSync(path.join(w.log,'dsh-session.json'),JSON.stringify({workspace:'ws',id:'existing'}));
+  const ctx={workspaceRegistry:{list:()=>[ws],archivedSessionIds:[]},sessionController:{
+    async create(){throw Error('Unexpected session')},
+    async prompt({sessionId,requestId,content}){
+      const file=path.join(w.tmp,requestId+'.intent'),job=JSON.parse(fs.readFileSync(file,'utf8'));
+      ok(sessionId==='existing'&&validPage(job.page,job.description));
+      ok(Object.keys(job).sort().join(',')==='description,expires,page');
+      const text=content[0].text;
+      ok(text.includes(requestId+'.intent.json')&&text.includes(job.description)&&text.includes('"newest"'));
+      for(const secret of [base,account.token,account.owner,'私有姓名','其他岗位','sample-'])ok(!text.includes(secret));
+      requests.push(job.page);prompts++;
+      if(deadline)now+=180001;
+      const res=typeof answer==='function'?answer(job.page):answer;
+      fs.writeFileSync(file+'.json',JSON.stringify(res),{flag:'wx'});
+      return {accepted:true};
+    }
+  }};
+  const bridge=(text,options)=>extract(w,text,signal,{...options,tick:()=>offline?Promise.resolve():scan(ctx,base,signal),claimMs:0});
+  const search=createSearch(engine,()=>now,bridge);
+  async function run(value,phase){
+    const m=typeof value==='string'?msg(value):value;
+    expected=m.context_token;reply='';
+    const result=await processOne(w,store,channel,s,m,0,undefined,search);
+    assert.equal(result,phase,JSON.stringify({t:m.item_list[0].text_item.text,result,phase,reply}));checks++;
+  }
+  const ids=()=>[...reply.matchAll(/^(\d+)\. /gm)].map(m=>Number(m[1]));
+  const lookup=async()=>{await run('将简历发我','LISTED');return ids()};
+  const firstPage=await lookup();
+  ok(firstPage.join(',')==='1,2,3,4,5,6');
+  await run(msg('只发大模型和嵌入式的 PDF',{from_user_id:'other'}),'IGNORED');
+  await run(msg('只发大模型和嵌入式的 PDF',{group_id:'group'}),'IGNORED');
+  await run('不要把所有PDF发我','IGNORED');
+  await run('只发大模型的PDF给小王','IGNORED');
+  for(const chat of ['今年最大的收获是什么','第一份作业怎么写','现在最新的天气','最近最大的烦恼','只发最新的PDF可以吗']){
+    await run(chat,'IGNORED');
+  }
+  ok(prompts===0&&!sent.length);
+  answer={ids:[1,2,4,6]};
+  await run('不要电气工程师那份','FILTERED');
+  ok(ids().join(',')==='1,2,4,6'&&reply.includes('DSH 筛选')&&!sent.length);
+  ok(requests.at(-1)[2].hits.includes('电气工程师'));
+  answer={ids:[1,4]};
+  await run('只看 PDF','FILTERED');
+  ok(ids().join(',')==='1,4'&&requests.at(-1).length===4);
+  await run('恢复本页','FILTERED');ok(ids().join(',')==='1,2,3,4,5,6');
+  await run('详情 4','DETAILS');ok(reply.includes(docs[3].file));
+  for(const bad of [{ids:[7]},{ids:[1,1]},{ids:[1],to:'other'},{ids:['1']},{ids:[2,5]},{ids:[3]}, {ids:[]},{path:'X'}, {ids:[1],action:'send'}]){
+    answer=bad;await run('只发大模型和嵌入式的 PDF','PAGE_NO_MATCH');ok(!sent.length);
+  }
+  answer={ids:[4,1]};
+  const instruction=msg('只发大模型和嵌入式的 PDF');
+  await run(instruction,'SERVER_ACCEPTED');
+  ok(sent.join('|')===[docs[0].name,docs[3].name].join('|')&&scans===1);
+  await run(instruction,'IGNORED');ok(sent.length===2);
+  let nums=await lookup();
+  await run(String(nums[2]),'SERVER_ACCEPTED');
+  ok(sent.at(-1)===docs[2].name);
+  await run(String(nums[2]),'IGNORED');
+  await run('刚才那份换成 Word 版','FILTERED');
+  ok(ids().length===1&&reply.includes('电气工程师')&&!reply.includes('嵌入式')&&sent.length===3&&scans===2);
+  await run(String(ids()[0]),'SERVER_ACCEPTED');
+  ok(sent.at(-1)===docs[4].name);
+  await run('取消','CANCELLED');
+  await run('刚才那份换成 PDF 版','IGNORED');
+  nums=await lookup();
+  answer=p=>({ids:p.filter(x=>x.ext==='docx'&&x.hits.includes('大模型')).map(x=>x.id)});
+  await run('只看大模型的 Word','FILTERED');
+  ok(ids().length===1&&ids()[0]===nums[1]);
+  await run('都发我','SERVER_ACCEPTED');
+  ok(sent.length===5&&sent.at(-1)===docs[1].name);
+  nums=await lookup();offline=true;
+  await run('只看嵌入式的 Word','FILTERED');ok(ids()[0]===nums[5]&&reply.includes('本机筛选'));
+  await run('恢复本页','FILTERED');
+  await run('只发最大的 Word','SERVER_ACCEPTED');ok(sent.at(-1)===docs[5].name);
+  offline=false;nums=await lookup();
+  const delayed=msg('只发最新的PDF');
+  await run('下一页','LISTED');
+  await run(delayed,'SELECTION_EXPIRED');
+  ok(sent.length===6);
+  nums=await lookup();answer={ids:[nums[0]]};deadline=true;
+  await run('只发最新的PDF','SELECTION_EXPIRED');
+  ok(sent.length===6&&fs.readdirSync(w.tmp).length===0);deadline=false;now-=180001;
+  search.clear();
+  const before=scans,called=prompts;
+  const yesterday=Math.floor((now+28800000)/86400000)*86400000-28800000-3600000;
+  const fixtures=['月报-最终版.pdf','月报-最终版-草稿.pdf','月报-终稿.docx','月报-草稿.docx','月报-非最终版.pdf','月报-草稿.txt','月报-定稿.pdf'];
+  docs.splice(0,docs.length,...fixtures.map((name,i)=>{
+    const file=path.join(base,name);fs.writeFileSync(file,'new-sample-'+i);
+    return {file,name,dir:base,time:i===0?yesterday:now,size:fs.statSync(file).size,key:drive.stamp(file)};
+  }));
+  await run('查找 月报','LISTED');
+  const original=ids();
+  await run('要最终版，不要草稿','FILTERED');
+  ok(ids().join(',')===[original[0],original[2]].join(',')&&sent.length===6);
+  await run('把昨天改过的那份发我','SERVER_ACCEPTED');
+  ok(sent.at(-1)===fixtures[0]);
+  await run(msg('剩下的也发我',{group_id:'group'}),'IGNORED');
+  await run(msg('剩下的也发我',{from_user_id:'other'}),'IGNORED');
+  await run('剩下的也发我','SERVER_ACCEPTED');
+  ok(sent.length===8&&sent.at(-1)===fixtures[2]&&scans===before+1&&prompts===called);
+  await run('剩下的也发我','PAGE_NO_MATCH');
+  await run('查找 月报','LISTED');const next=ids();
+  await run('剩下的也发我','PAGE_NO_MATCH');
+  await run('把今天改过的那份发我','FILTERED');ok(ids().length===5&&sent.length===8);
+  await run('只看前天修改的文件','PAGE_NO_MATCH');
+  await run('恢复本页','FILTERED');
+  await run(next[1]+'，'+next[3]+'发我','SERVER_ACCEPTED');
+  await run('其余的都发我','SERVER_ACCEPTED');
+  ok(sent.length===12&&sent.slice(-2).join('|')===[fixtures[4],fixtures[5]].join('|'));
+  await run('取消','CANCELLED');
+  await run('剩下的也发我','IGNORED');
+  ok(sent.length===12&&scans===before+2&&prompts===called);
+  search.clear();
+  const beforeUi=scans;
+  await run(msg('取件状态',{group_id:'g'}),'IGNORED');
+  await run(msg('取件帮助',{from_user_id:'unknown'}),'IGNORED');
+  await run('取件状态','INFO');
+  ok(reply.includes('1.8 Beta 2')&&reply.includes('暂无有效列表')&&!reply.includes(base)&&!reply.includes(account.owner));
+  await run('取件帮助','INFO');ok(reply.includes('直接')&&scans===beforeUi);
+  await run('查找 月报','LISTED');const oldPage=ids();
+  await run('上一页','PAGE_BOUNDARY');
+  await run('取件状态','INFO');ok(reply.includes('本页 6 项'));
+  await run('下一页','LISTED');const lastPage=ids();
+  ok(lastPage.length===1&&reply.includes('上一页'));
+  await run('下一页','PAGE_BOUNDARY');
+  await run('详情 '+lastPage[0],'DETAILS');
+  await run('上一页','LISTED');const restored=ids();
+  ok(restored.length===6&&restored[0]>lastPage[0]&&reply.includes(fixtures[0])&&!reply.includes(fixtures[6]));
+  await run('详情 '+oldPage[0],'BAD_DETAIL_NUMBER');
+  await run('详情 '+lastPage[0],'BAD_DETAIL_NUMBER');
+  await run('下一页','LISTED');
+  ok(ids().length===1&&ids()[0]>restored[5]&&scans===beforeUi+1);
+  const exact=String(ids()[0]);
+  const recheck=engine.recheck;
+  engine.recheck=f=>{now+=180001;return recheck(f)};
+  await run(exact,'SELECTION_EXPIRED');
+  ok(reply.includes('过期')&&sent.length===12);
+  engine.recheck=recheck;now-=180001;
+  await run('查找 月报','LISTED');
+  const nextId=String(ids()[0]);
+  const handle=search.handle;
+  search.handle=async(...args)=>{const res=await handle(...args);if(res.target)now+=180001;return res};
+  await run(nextId,'SELECTION_EXPIRED');now-=180001;
+  ok(sent.length===12&&reply.includes('过期')&&prompts===called);
+  search.clear();
+  console.log(JSON.stringify({dialog_checks:checks,model_requests:prompts,real_sends:0,mock_files:sent.length,network:false}));
+}
+main().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>{
+  store.close();
+  if(path.dirname(base)===path.dirname(__dirname)&&path.basename(base).startsWith('offline-dialog-'))fs.rmSync(base,{recursive:true,force:true,maxRetries:3});
+});
