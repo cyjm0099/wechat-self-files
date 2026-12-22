@@ -156,7 +156,7 @@ async function main(){
   await run(msg('取件状态',{group_id:'g'}),'IGNORED');
   await run(msg('取件帮助',{from_user_id:'unknown'}),'IGNORED');
   await run('取件状态','INFO');
-  ok(reply.includes('1.8 Beta 2')&&reply.includes('暂无有效列表')&&!reply.includes(base)&&!reply.includes(account.owner));
+  ok(reply.includes('1.8 Beta 3')&&reply.includes('暂无有效列表')&&!reply.includes(base)&&!reply.includes(account.owner));
   await run('取件帮助','INFO');ok(reply.includes('直接')&&scans===beforeUi);
   await run('查找 月报','LISTED');const oldPage=ids();
   await run('上一页','PAGE_BOUNDARY');
@@ -183,6 +183,55 @@ async function main(){
   search.handle=async(...args)=>{const res=await handle(...args);if(res.target)now+=180001;return res};
   await run(nextId,'SELECTION_EXPIRED');now-=180001;
   ok(sent.length===12&&reply.includes('过期')&&prompts===called);
+  search.clear();
+  const scanStart=scans;
+  for(let i=0;i<7;i++) {
+    const file=docs[i].file;
+    fs.writeFileSync(file,'new-pos-sample-'+i);
+    docs[i]={...docs[i],key:drive.stamp(file),size:fs.statSync(file).size};
+  }
+  await run('查找 月报','LISTED');const list=ids();
+  await run(msg('前两份发我',{from_user_id:'stranger'}),'IGNORED');
+  await run(msg('前两份发我',{group_id:'room'}),'IGNORED');
+  await run('前七份发我','PAGE_NO_MATCH');
+  await run('前两份发给小王','IGNORED');
+  await run('别发最后一份','IGNORED');
+  await run('只看最后两份','FILTERED');ok(ids().join(',')===list.slice(-2).join(',')&&sent.length===12);
+  await run('倒数第三份发我','PAGE_NO_MATCH');
+  await run('倒数第二份','FILTERED');ok(ids().join(',')===String(list[4])&&sent.length===12);
+  await run('恢复本页','FILTERED');
+  await run('下一页','LISTED');
+  await run('前两份发我','PAGE_NO_MATCH');
+  await run('上一页','LISTED');const pageAgain=ids();
+  await run('只看前四份','FILTERED');
+  await run('前两份发我','SERVER_ACCEPTED');
+  ok(sent.slice(-2).join('|')===fixtures.slice(0,2).join('|'));
+  await run('看看剩下的','FILTERED');const rest=ids();
+  ok(rest.length===2&&rest[0]>pageAgain.at(-1)&&reply.includes(fixtures[2])&&reply.includes(fixtures[3])&&!reply.includes(fixtures[4]));
+  await run('详情 '+pageAgain[2],'BAD_DETAIL_NUMBER');
+  await run('最后一份发我','SERVER_ACCEPTED');
+  ok(sent.at(-1)===fixtures[3]&&sent.length===15);
+  await run('剩下的也发我','SERVER_ACCEPTED');
+  ok(sent.at(-1)===fixtures[2]&&sent.length===16&&scans===scanStart+1&&prompts===called);
+  await run('看看剩下的','PAGE_NO_MATCH');
+  await run('取消','CANCELLED');
+  for(let i=0;i<7;i++){
+    const file=docs[i].file;
+    fs.writeFileSync(file,'preview-batch-'+i);
+    docs[i]={...docs[i],key:drive.stamp(file),size:fs.statSync(file).size};
+  }
+  await run('查找 月报','LISTED');
+  await run('前两份发我','SERVER_ACCEPTED');
+  await run('看看剩下的','FILTERED');const visible=ids();
+  await run('看看剩下的','FILTERED');ok(ids().join(',')===visible.join(',')&&visible.length===4);
+  await run('只看前两份','FILTERED');
+  await run('剩下的也发我','SERVER_ACCEPTED');
+  ok(sent.length===20&&sent.slice(-4).join('|')===fixtures.slice(0,4).join('|'));
+  await run('查找 月报','LISTED');
+  await run('倒数第二份发我','SERVER_ACCEPTED');
+  await run('看看剩下的','FILTERED');
+  await run('剩下的也发我','SERVER_ACCEPTED');
+  ok(sent.length===22&&sent.slice(-2).join('|')===fixtures.slice(4,6).join('|')&&prompts===called);
   search.clear();
   console.log(JSON.stringify({dialog_checks:checks,model_requests:prompts,real_sends:0,mock_files:sent.length,network:false}));
 }

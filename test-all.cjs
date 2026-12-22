@@ -15,5 +15,5 @@ for(const test of suite){
   for(const [key,n] of Object.entries(row))if(key.endsWith('checks'))checks+=n;
   console.log(test,JSON.stringify(row));
 }
-assert.ok(checks>=1003);
+assert.ok(checks>=1087);
 console.log('PASS',checks,'checks and DSH integration mocks');

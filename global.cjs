@@ -155,7 +155,7 @@ function createSearch(engine=drive,clock=Date.now,extract=async()=>null){
     if(remaining<=0)return {phase:'SELECTION_EXPIRED'};
     let text=label+' · '+choices.size+' 份';
     for(const [n,f] of choices)text+='\n'+n+'. '+shortName(f,state)+' · '+size(f.size);
-    text+='\n\n回原编号取件 · 详情';
+    text+='\n\n回列表编号取件 · 详情';
     if(choices.size>1)text+=' · 都发我';
     if(state.fullPage.size>choices.size)text+=' · 恢复本页';
     if(state.history?.length)text+=' · 上一页';
@@ -173,13 +173,35 @@ function createSearch(engine=drive,clock=Date.now,extract=async()=>null){
       const ttl=state?Math.max(0,Math.ceil((state.expires-clock())/1000)):0;
       const note=prior?.plan?'文件夹清单待确认':prior?.choices?'本页 '+prior.choices.size+' 项':state?'刚才的取件记录有效':'暂无有效列表';
       await reply(action.help?
-        '查找 月报 · 详情 2 · 上一页 · 下一页\n只看 PDF · 恢复本页 · 取消\n回编号或「都发我」会直接取件。文件夹打包需确认。':
-        '微信取件 1.8 Beta 2 · 监听中\n查找范围 · '+scopeLabel()+'\n'+note+(ttl?'，剩约 '+ttl+' 秒':''));
+        '查找 月报 · 详情 2 · 上一页 · 下一页\n只看 PDF · 恢复本页 · 看看剩下的 · 取消\n回编号或「都发我」会直接取件。文件夹打包需确认。':
+        '微信取件 1.8 Beta 3 · 监听中\n查找范围 · '+scopeLabel()+'\n'+note+(ttl?'，剩约 '+ttl+' 秒':''));
       return {phase:'INFO'};
+    }
+    if(action.action==='remainingPreview'){
+      if(!prior?.remainingView||created<prior.opened)return {phase:'SELECTION_EXPIRED'};
+      return showSubset(prior,prior.choices,'剩余文件',reply);
+    }
+    if(action.action==='position'){
+      if(!prior?.choices||prior.folders||created<prior.opened)return {phase:'SELECTION_EXPIRED'};
+      const rows=[...prior.choices],n=action.count;
+      if(!Number.isSafeInteger(n)||n<1||n>rows.length){
+        await reply('当前只显示 '+rows.length+' 份，没有足够的文件。未发送，仍可回编号。');
+        return {phase:'PAGE_NO_MATCH'};
+      }
+      const selected=action.mode==='first'?rows.slice(0,n):action.mode==='last'?rows.slice(-n):[rows[rows.length-n]];
+      if(!action.send)return showSubset(prior,new Map(selected),'按当前顺序筛选',reply);
+      action={action:'multiple',numbers:selected.map(([id])=>id),zip:false,contextual:true};
     }
     if(action.action==='noRemaining'||action.action==='remaining'){
       if(!canRecall(s)||created<recent.opened||!recent.remaining.size){
         await reply('没有可继续发送的剩余文件，未发送。');return {phase:'PAGE_NO_MATCH'};
+      }
+      if(action.preview){
+        const items=[...recent.remaining.values()];
+        const selected=new Map(items.map(item=>[++serial,item]));
+        const duplicates=new Set(items.filter((x,i)=>items.some((y,j)=>i!==j&&x.name.toLowerCase()===y.name.toLowerCase())).map(x=>x.name.toLowerCase()));
+        const state={remainingView:true,pin:s.pin,expires:recent.expires,fullPage:selected,items,offset:items.length,duplicates};
+        return showSubset(state,selected,'剩余文件 · 请用新编号',reply);
       }
       prior={pin:s.pin,choices:recent.remaining,opened:recent.opened,expires:recent.expires};
       action={action:'multiple',numbers:[...prior.choices.keys()],zip:false,contextual:true};

@@ -37,8 +37,21 @@ function rows(choices,text){
   }));
 }
 // Entire utterance must match. A plural pronoun never broadens a filtered view.
+function position(text){
+  // Relative selections are resolved against visible rows, never absolute file IDs.
+  const m=/^(?:请|麻烦)?(?:帮我)?(只看|看看|只要|只发|仅发|发我|发给我|把|将)?(?:当前页|本页|这页|这里的)?(倒数第|最后|前面|后面|前|后|最前)([一二两三四五六七八九十1-9]|[1-9]\d+)(?:份|个|项)(?:文件|文档)?(?:也|都)?(发给我|发我|发送给我|传给我)?(?:吧|一下)?$/.exec(text);
+  if(!m)return null;
+  const count=Number(m[3])||'零一二三四五六七八九十'.indexOf(m[3].replace('两','二'));
+  const mode=m[2]==='倒数第'?'reverse':m[2].includes('前')?'first':'last';
+  const send=!!(m[4]||/发/.test(m[1]||''))&&!/看/.test(m[1]||'');
+  return {action:'position',count,mode,send};
+}
 function localPage(text){
   const body=plain(text).replace(/[。！!]$/,'');
+  if(/^(?:请|麻烦)?(?:看看|查看|只看|列出|显示|看一下)(?:本页|这页)?(?:剩下的|其余的|剩余的)(?:文件|文档)?$/.test(body))
+    return {action:'remaining',preview:true};
+  const pos=position(body);
+  if(pos)return pos;
   if(/^(?:请|麻烦)?(?:把|将)?(?:本页|这页)?(?:剩下的|其余的|剩余的|其他的)(?:文件)?(?:也|都|也都|全部)?(?:发我|发给我|发送给我|传给我)(?:吧|一下)?$/.test(body))
     return {action:'remaining'};
   const m=/^(?:请|麻烦)?(?:帮我)?(只看|只要|要|只发|仅发|把|将|发我|发给我)?(?:本页|这页|其中)?(今天|昨天|前天|最终版|定稿版?|正式版)(?:修改过|修改|改过|改|更新过|更新)?的?(?:那份|那一份|那个|文件|文档)?(?:[,，]?不要(?:草稿|初稿|草稿版))?(发我|发给我|发送给我|传给我)?$/.exec(body);
@@ -59,7 +72,11 @@ function localMatches(rule,choices,clock,dateFilter){
 function route(text,action,active,recent){
   if(active||recent){
     const local=localPage(text);
-    if(local?.action==='remaining')return recent&&!active?local:{action:'noRemaining'};
+    if(local?.action==='remaining'){
+      if(active?.remainingView)return local.preview?{action:'remainingPreview'}:
+        {action:'multiple',numbers:[...active.choices.keys()],zip:false,contextual:true};
+      return recent&&!active?local:{action:'noRemaining'};
+    }
     if(active&&local)return local;
   }
   if(action&&!['interpret','search','clarify'].includes(action.action))return null;
