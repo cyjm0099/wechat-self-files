@@ -63,7 +63,7 @@ async function main(){
   same(stops,3);same(output.length,index);
   const lock=exclusive(folder);lock.close();
   fs.mkdirSync(path.join(root,'dsh-wechat'));
-  for(const file of ['dsh-wechat/intent.cjs','interpret.cjs','intent-bridge.cjs','followup.cjs','selection.cjs','batch.cjs','tray-agent.cjs','remote.cjs','channel.cjs','local.cjs','workspace.cjs','workspace-rules.md','drive.cjs','global.cjs'])
+  for(const file of ['dsh-wechat/intent.cjs','interpret.cjs','intent-bridge.cjs','followup.cjs','selection.cjs','read-tools.cjs','batch.cjs','tray-agent.cjs','remote.cjs','channel.cjs','local.cjs','workspace.cjs','workspace-rules.md','drive.cjs','global.cjs'])
     fs.copyFileSync(path.join(__dirname,file),path.join(root,file));
   fs.appendFileSync(path.join(root,'workspace.cjs'),'\nmodule.exports.layout=()=>layout(__dirname,true);\n');
   fs.writeFileSync(path.join(root,'offline.cjs'),"global.fetch=()=>{throw Error('NETWORK_FORBIDDEN')};");

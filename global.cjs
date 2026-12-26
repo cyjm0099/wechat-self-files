@@ -9,6 +9,7 @@ const {snapshot}=require('./local.cjs');
 const batch=require('./batch.cjs');
 const follow=require('./followup.cjs');
 const choice=require('./selection.cjs');
+const tools=require('./read-tools.cjs');
 const scopeLabel=()=>(process.env.WECHAT_SELF_SCOPE==='fixed'?'本机固定盘和工作区':'仅工作区');
 const DAY=86400000,MAX=8640000000000000;
 function dateFilter(input,now){
@@ -92,8 +93,10 @@ function createSearch(engine=drive,clock=Date.now,extract=async()=>null){
   function canRecall(s){return recent&&recent.pin===s.pin&&clock()<recent.expires}
   function valid(s){return !!pending&&clock()<pending.expires&&s.pin===pending.pin}
   function route(text,s){
-    const action=parse(text,clock());
     const active=valid(s)&&pending.choices&&!pending.folders?pending:null;
+    const read=tools.parseQuestion(text,!!active?.summaryAt);
+    if(read)return read;
+    const action=parse(text,clock());
     if(active||canRecall(s)){
       if(!active&&action?.action==='cancel')return action;
       const intent=action?.action==='multiple'?null:choice.resolve(text,active,canRecall(s));
@@ -149,7 +152,7 @@ function createSearch(engine=drive,clock=Date.now,extract=async()=>null){
     text+=' · 取消';
     if(state.offset===state.items.length&&state.total>state.items.length)text+='\n仅显示部分结果，可缩小范围。';
     state.formatQuestion=!state.folders&&choice.pair(choices);
-    state.groups=null;
+    state.groups=null;state.summaryAt=null;
     if(state.formatQuestion)text+='\n这份材料要 PDF 还是 Word？回格式直接取件。';
     state.choices=state.fullPage=choices;state.opened=clock();
     await reply(text);
@@ -170,18 +173,28 @@ function createSearch(engine=drive,clock=Date.now,extract=async()=>null){
     text+=' · 取消\n原列表还剩约 '+remaining+' 秒。';
     const opened=clock();
     await reply(text);
-    if(clock()<state.expires)arm({...state,choices,opened,formatQuestion,groups:formatQuestion?groups:null});
+    if(clock()<state.expires)arm({...state,choices,opened,formatQuestion,summaryAt:null,groups:formatQuestion?groups:null});
     return {phase:'FILTERED'};
   }
   async function handle(action,s,created,reply){
     let prior=valid(s)?pending:null;
+    if(action.action==='readTool'){
+      const page=action.tool==='visibleFiles'&&prior?.choices&&!prior.folders?prior:null;
+      if(page&&created<Math.max(page.opened,page.summaryAt||0))return {phase:'SELECTION_EXPIRED'};
+      const rows=page?[...page.choices].map(([id,f])=>({id,bytes:f.size,ext:path.extname(f.name).toLowerCase()})):[];
+      const message=tools.invoke(action,rows);
+      const asked=clock();
+      await reply(message);
+      if(page&&pending===page&&valid(s))page.summaryAt=asked;
+      return {phase:'INFO'};
+    }
     if(action.action==='info'){
       const state=prior||(canRecall(s)?recent:null);
       const ttl=state?Math.max(0,Math.ceil((state.expires-clock())/1000)):0;
       const note=prior?.plan?'文件夹清单待确认':prior?.choices?'本页 '+prior.choices.size+' 项':state?'刚才的取件记录有效':'暂无有效列表';
       await reply(action.help?
-        '查找 月报 · 详情 2 · 上一页 · 下一页\n只看 PDF · 最新两份发我 · 恢复本页 · 看看剩下的 · 取消\n回编号或「都发我」会直接取件。文件夹打包需确认。':
-        '微信取件 1.8 Beta 4 · 监听中\n查找范围 · '+scopeLabel()+'\n'+note+(ttl?'，剩约 '+ttl+' 秒':''));
+        '电脑在线吗 · 这几份一共多大\n查找 月报 · 详情 2 · 上一页 · 下一页\n只看 PDF · 最新两份发我 · 恢复本页 · 看看剩下的 · 取消\n回编号或「都发我」会直接取件。文件夹打包需确认。':
+        '微信取件 1.8 Beta 5 · 监听中\n查找范围 · '+scopeLabel()+'\n'+note+(ttl?'，剩约 '+ttl+' 秒':''));
       return {phase:'INFO'};
     }
     if(action.action==='selectionHint'){

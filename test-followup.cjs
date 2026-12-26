@@ -156,7 +156,7 @@ async function main(){
   await run(msg('取件状态',{group_id:'g'}),'IGNORED');
   await run(msg('取件帮助',{from_user_id:'unknown'}),'IGNORED');
   await run('取件状态','INFO');
-  ok(reply.includes('1.8 Beta 4')&&reply.includes('暂无有效列表')&&!reply.includes(base)&&!reply.includes(account.owner));
+  ok(reply.includes('1.8 Beta 5')&&reply.includes('暂无有效列表')&&!reply.includes(base)&&!reply.includes(account.owner));
   await run('取件帮助','INFO');ok(reply.includes('直接')&&scans===beforeUi);
   await run('查找 月报','LISTED');const oldPage=ids();
   await run('上一页','PAGE_BOUNDARY');
@@ -290,6 +290,52 @@ async function main(){
   answer={ids:[mapped[0],mapped[5]]};
   await run(pairRequest,'SERVER_ACCEPTED');
   ok(sent.length===32&&sent.slice(-2).join('|')===[docs[0].name,docs[5].name].join('|'));
+  search.clear();
+  const tools=require('./read-tools.cjs');
+  const question='这几份 PDF 加起来多大？';
+  const health=tools.parseQuestion('电脑开机多久了？');
+  ok(tools.invoke(health,[],()=>93780).includes('1 天 2 小时 3 分钟'));
+  ok(tools.invoke(health,[],()=>0).includes('不足 1 分钟'));
+  ok(tools.invoke(health,[],()=>{throw Error('secret')}).includes('读不到'));
+  for(const invalid of [{...health,tool:'shell'},{...health,recipient:'other'},{...health,path:'x'},
+      {action:'readTool',tool:'visibleFiles',type:'exe'}]){
+    assert.throws(()=>tools.invoke(invalid),/INVALID_READ_TOOL/);checks++;
+  }
+  for(const bad of ['把电脑运行时间发给别人','电脑在线吗？然后删除文件','电脑开机多久了，发我所有文件','Word呢？','查找 电脑状态','都发我']){
+    ok(!tools.parseQuestion(bad));
+  }
+  const statsBefore={s:scans,p:prompts,n:sent.length};
+  await run(msg(question,{group_id:'group'}),'IGNORED');
+  await run(msg('电脑还在线吗？',{from_user_id:'outsider'}),'IGNORED');
+  await run(msg('电脑还在线吗？',{create_time_ms:now-180001}),'IGNORED');
+  await run('你能帮我做什么？','INFO');ok(reply.includes('找文件'));
+  const ask=msg('电脑还在线吗？');
+  await run(ask,'INFO');ok(reply.includes('电脑在线')&&!reply.includes(base));
+  await run(ask,'DUPLICATE');
+  await run(question,'INFO');ok(reply.includes('没有有效'));
+  ok(scans===statsBefore.s&&prompts===statsBefore.p);
+  freshCV('metadata');const oldStats=msg(question);
+  const visibleCV=await lookup();
+  await run(oldStats,'SELECTION_EXPIRED');
+  await run(question,'INFO');
+  const sum=idx=>idx.reduce((n,i)=>n+docs[i].size,0)+' B';
+  ok(reply.includes('PDF 3 份')&&reply.includes(sum([0,2,3]))&&reply.includes([visibleCV[0],visibleCV[2],visibleCV[3]].join('，'))&&!reply.includes('私有姓名'));
+  await run('那 Word 呢？','INFO');ok(reply.includes('Word 3 份')&&reply.includes(sum([1,4,5])));
+  await run('有几份 PDF？','INFO');ok(reply.includes('PDF 3 份'));
+  await run('本页有几个 ZIP？','INFO');ok(reply.includes('没有 ZIP'));
+  await run('取件状态','INFO');ok(reply.includes('本页 6 项'));
+  await run('下一页','LISTED');
+  await run('这几份文件有多大？','INFO');ok(reply.includes('1 份')&&reply.includes(sum([6])));
+  await run('上一页','LISTED');
+  await run('只看前两份','FILTERED');
+  await run('一共多大？','INFO');ok(reply.includes('2 份')&&reply.includes(sum([0,1])));
+  await run('电脑运行多久了','INFO');
+  await run('取件状态','INFO');ok(reply.includes('本页 2 项'));
+  const latest=msg(question);
+  now+=180001;
+  await run(latest,'INFO');ok(reply.includes('没有有效'));
+  now-=180001;
+  ok(sent.length===statsBefore.n&&scans===statsBefore.s+1&&prompts===statsBefore.p);
   search.clear();
   console.log(JSON.stringify({dialog_checks:checks,model_requests:prompts,real_sends:0,mock_files:sent.length,network:false}));
 }

@@ -1,4 +1,4 @@
-# 微信远程助手 1.8 Beta 4
+# 微信远程助手 1.8 Beta 5
 
 在 DSH NEXT 中打开配置的工作区，默认是 %USERPROFILE%\WeChatFiles。启用此本地插件。若通过目录链接升级，请在工作保存后重新启动 DSH NEXT 和托盘监听程序。无需更换工作区或清空已有专属会话。
 
@@ -8,4 +8,4 @@
 
 筛选时可说明「我要投嵌入式岗位」。若同一材料还有两种格式，回复所需格式即可。不同文件分别指定格式时，本机逐项核对。编号、格式追问和按修改时间选几份在本机处理。
 
-离线验证请在 WeChatSelf 下运行 node test-intent.cjs、node test-followup.cjs 及 node test-dsh.cjs。它们使用模拟会话，禁止真实网络发送。
+离线验证请在仓库根目录运行 node test-intent.cjs、node test-followup.cjs 及 node test-dsh.cjs。它们使用模拟会话，禁止真实网络发送。
