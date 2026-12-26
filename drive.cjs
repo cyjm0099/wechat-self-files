@@ -2,11 +2,12 @@
 const fs=require('node:fs'),path=require('node:path'),{spawnSync}=require('node:child_process');
 const {check}=require('./channel.cjs');
 const {eligible,verify,part}=require('./workspace.cjs');
+const scope=require("./scope.cjs");
 const ps=String.raw`$ErrorActionPreference='Stop'
 $q=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd())) | ConvertFrom-Json
 Add-Type -TypeDefinition ([IO.File]::ReadAllText((Join-Path (Get-Location) 'drive-search.cs'),[Text.Encoding]::UTF8))
 $roots=@([IO.DriveInfo]::GetDrives()|Where-Object {$_.DriveType -eq 'Fixed' -and $_.IsReady -and (!$q.drive -or $_.Name[0] -eq $q.drive)}|ForEach-Object {$_.Name})
-if($q.roots){$roots=@($q.roots)}
+if($null -ne $q.roots){$roots=@($q.roots); if(!$roots.Count){throw "EMPTY_ROOTS"}}
 [DriveLookup]::Run([string[]]$roots,[string[]]$q.terms,[string]$q.exact,[long]$q.from,[long]$q.to,[string[]]$q.paths,[bool]$q.limited,[string[]]$q.extensions,[string]$q.mode)`;
 function stamp(file){
   const st=fs.lstatSync(file,{bigint:true});
@@ -15,13 +16,8 @@ function stamp(file){
   return [st.dev,st.ino,st.size,st.mtimeNs,st.ctimeNs].join(':');
 }
 function raw(query,roots,paths){
-  // Explicit roots are internal inputs from the test harness or a checked folder.
-  if(!roots&&process.env.WECHAT_SELF_SCOPE!=='fixed'){
-    const {BASE}=require('./workspace.cjs');
-    verify(BASE);
-    check(!query.drive||query.drive.toUpperCase()===BASE[0].toUpperCase(),'DRIVE_UNAVAILABLE');
-    roots=[BASE];
-  }
+  if(!roots)roots=scope.roots(query);
+  if(roots)check(Array.isArray(roots)&&roots.length>0,'DRIVE_UNAVAILABLE');
   const payload={extensions:[],...query,roots,paths:paths||[],limited:Array.isArray(paths)};
   const cmd=path.join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
   const input=Buffer.from(JSON.stringify(payload)).toString('base64');
@@ -33,6 +29,7 @@ function raw(query,roots,paths){
   check(end,'SCAN_FAILED');
   check(+end[3]>0,'DRIVE_UNAVAILABLE');
   const result={items:[],total:Number(end[1]),partial:end[2]==='1',drives:Number(end[3]),skipped:Number(end[4])};
+  if(roots&&result.drives!==roots.length)result.partial=true;
   const seen=new Set();
   for(const l of lines){
     if(query.mode==='folders'){
@@ -66,7 +63,7 @@ function raw(query,roots,paths){
 function scan(query,roots){
   // ES is optional. Only a locally configured, absolute CLI path can be used.
   const es=process.env.WECHAT_SELF_ES;
-  if(process.env.WECHAT_SELF_SCOPE==='fixed'&&es&&!roots&&!query.exact&&query.mode!=='checklist'&&path.isAbsolute(es)&&path.basename(es).toLowerCase()==='es.exe'){
+  if(es&&!roots&&scope.read().fixed&&!query.exact&&query.mode!=='checklist'&&path.isAbsolute(es)&&path.basename(es).toLowerCase()==='es.exe'){
     try{
       const pattern=query.terms[0].replace(/[.*+?^$()|[\]\\]/g,'\\$&');
       const r=spawnSync(es,['-n','200','-regex',pattern],{windowsHide:true,timeout:8000,maxBuffer:500000,encoding:'utf8'});
@@ -94,8 +91,14 @@ function folderKey(file){
 function folders(query,roots){
   return raw({mode:'folders',drive:query.drive,terms:query.terms,exact:'',from:0,to:8640000000000000},roots);
 }
-function collect(folder){
+function probe(roots){
+  const result=raw({mode:'probe',terms:[],from:0,to:8640000000000000},roots,[]);
+  check(result.drives===roots.length,'DRIVE_UNAVAILABLE');
+}
+function collect(folder,roots){
   const dir=folder.file;
+  const allowed=roots||scope.roots({});
+  if(allowed)check(allowed.some(d=>scope.under(dir,d)&&path.relative(d,dir)!==''),'BAD_PATH');
   check(folder.folder&&path.isAbsolute(dir)&&path.resolve(dir)===dir&&path.dirname(dir)!==dir&&folderKey(dir)===folder.key,'FILE_CHANGED');
   const result=raw({mode:'collect',terms:[],exact:'',from:0,to:8640000000000000},[dir]);
   check(folderKey(dir)===folder.key,'FILE_CHANGED');
@@ -109,4 +112,4 @@ function collect(folder){
   result.items.sort((a,b)=>a.rel<b.rel?-1:a.rel>b.rel?1:0);
   return result;
 }
-module.exports={scan,recheck,stamp,folders,collect};
+module.exports={scan,recheck,stamp,folders,collect,probe};

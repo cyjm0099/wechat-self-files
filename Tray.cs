@@ -11,13 +11,16 @@ using System.Runtime.InteropServices;
 using System.Reflection;
 
 [assembly:AssemblyTitle("微信取件")]
-[assembly:AssemblyVersion("1.8.0.6")]
+[assembly:AssemblyVersion("1.9.0.1")]
 namespace SelfFile {
 static class Paths {
   internal static readonly string Root=Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory);
   internal static readonly string Id=BitConverter.ToString(SHA256.Create().ComputeHash(Encoding.UTF8.GetBytes(Root.ToUpperInvariant()))).Replace("-","").Substring(0,16);
   internal static string InApp(string name){return Path.Combine(Root,name);}
   internal static string Node(){
+    var runtime=InApp(@"runtime\node.exe");
+    if(File.Exists(runtime))return runtime;
+    if(Directory.Exists(InApp("runtime")))throw new FileNotFoundException();
     foreach(string n in new[]{Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),@"nodejs\node.exe")})
       if(File.Exists(n))return n;
     foreach(var dir in (Environment.GetEnvironmentVariable("PATH")??"").Split(';')){
@@ -120,14 +123,15 @@ class Window : Form {
   readonly ToolStripMenuItem indicator=new ToolStripMenuItem("等待解锁"),toggle=new ToolStripMenuItem("开始监听");
   readonly TextBox password=new TextBox();
   readonly CheckBox remember=new CheckBox(),auto=new CheckBox();
-  readonly Button action=new Button(),forget=new Button();
+  readonly Button action=new Button(),forget=new Button(),setup=new Button(),update=new Button();
   readonly Label title=new Label(),note=new Label(),status=new Label(),help=new Label(),summary=new Label(),tag=new Label();
   readonly EventWaitHandle activate;
   readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer();
   Process child;
   byte[] pending;
   bool usingStored,closing,live,working,automatic,initial,waiting,hasSaved,writing;
-  string notice="";
+  string notice="",recent="";
+  bool setting;
   DateTime started;
   Font Face(float n,bool bold=false){return new Font("Microsoft YaHei UI",n,bold?FontStyle.Bold:FontStyle.Regular,GraphicsUnit.Point);}
   void LabelAt(Label l,string t,int x,int y,int w,int h,float size,Color color,bool bold=false){
@@ -143,20 +147,22 @@ class Window : Form {
   internal Window(EventWaitHandle evt,bool autoLogin,bool test){
     activate=evt;automatic=autoLogin;
     AutoScaleDimensions=new SizeF(96,96);AutoScaleMode=AutoScaleMode.Dpi;
-    Text="微信取件 1.8 Beta 6";Icon=good;StartPosition=FormStartPosition.CenterScreen;
+    Text="微信取件 1.9 Beta 1";Icon=good;StartPosition=FormStartPosition.CenterScreen;
     FormBorderStyle=FormBorderStyle.FixedDialog;MaximizeBox=false;BackColor=Color.White;
-    ClientSize=new Size(516,468);
+    ClientSize=new Size(516,548);
     LabelAt(tag,"仅本人微信  /  ClawBot",30,17,448,26,10,green,true);
     LabelAt(title,"微信取件",28,46,450,49,21,dark,true);
-    LabelAt(note,"请先关闭旧版取件命令窗口。输入绑定时设置的独立密码。",30,100,456,48,10,muted);
+    LabelAt(note,"首次使用请点「绑定与查找范围」。已绑定请输入原密码。",30,100,456,48,10,muted);
     password.SetBounds(32,157,452,35);password.Font=Face(13);password.UseSystemPasswordChar=true;password.MaxLength=512;Controls.Add(password);
     Box(remember,"用 Windows 凭据管理器记住密码（仅限本机当前用户）",206);
     Box(auto,"登录 Windows 后自动启动到托盘",238);
-    var scopeLabel=Environment.GetEnvironmentVariable("WECHAT_SELF_SCOPE")=="fixed"?"本机固定盘及工作区":"仅工作区";
+    var scopeLabel="见「绑定与查找范围」";
     LabelAt(help,"查找范围 · "+scopeLabel+"。仅接受本人绑定的微信私聊，回复编号会直接发送文件。",30,278,452,52,9.5f,muted);
     Btn(action,"启动监听",32,346,258,true);Btn(forget,"清除记忆和自启",302,346,182);
     LabelAt(status,"等待解锁",30,401,458,55,9.5f,green,true);
     LabelAt(summary,"",30,150,455,49,10,dark,true);summary.Visible=false;
+    Btn(setup,"绑定与查找范围",32,467,258);Btn(update,"检查更新",302,467,182);
+    setup.Click+=(s,e)=>Configure();update.Click+=(s,e)=>CheckUpdate();
     AcceptButton=action;remember.Checked=true;auto.Checked=true;
     action.Click+=(s,e)=>Toggle();forget.Click+=(s,e)=>Forget();
     remember.CheckedChanged+=(s,e)=>{if(writing)return;
@@ -169,10 +175,12 @@ class Window : Form {
       Summary();
     };
     if(test)return;
+    remember.Checked=auto.Checked=Startup.Exists();
     if(automatic){Opacity=0;ShowInTaskbar=false;}
     var menu=new ContextMenuStrip();
     indicator.Enabled=false;menu.Items.Add(indicator);menu.Items.Add("显示设置",null,(s,e)=>ShowPanel());
     menu.Items.Add(toggle);toggle.Click+=(s,e)=>Toggle();
+    menu.Items.Add("绑定与查找范围",null,(s,e)=>{ShowPanel();Configure();});
     menu.Items.Add("打开待发送目录",null,(s,e)=>OpenFolder("02-待发送文件"));
     menu.Items.Add("打开运行记录",null,(s,e)=>OpenFolder("03-运行记录"));
     menu.Items.Add(new ToolStripSeparator());menu.Items.Add("退出微信取件",null,(s,e)=>Quit());
@@ -181,8 +189,8 @@ class Window : Form {
       if(automatic){Hide();Opacity=1;ShowInTaskbar=true;}
       if(automatic&&!Startup.Exists()){Quit();return;}
       byte[] stored=Login.Get();hasSaved=stored!=null;forget.Enabled=hasSaved||Startup.Exists();
-      if(hasSaved){auto.Checked=Startup.Exists();Begin(stored,true);}
-      else{ShowPanel();password.Focus();if(automatic)Warn("未找到可用的本机凭据。请重新输入原密码。");}
+      if(hasSaved){remember.Checked=true;auto.Checked=Startup.Exists();Begin(stored,true);}
+      else{ShowPanel();password.Focus();if(!automatic&&!File.Exists(Paths.InApp(@"private\private.sqlite")))Configure();else if(automatic)Warn("未找到可用的本机凭据。请重新输入原密码。");}
     };
     FormClosing+=(s,e)=>{
       if(e.CloseReason==CloseReason.WindowsShutDown||e.CloseReason==CloseReason.TaskManagerClosing){closing=true;Shutdown();return;}
@@ -196,6 +204,43 @@ class Window : Form {
       if(waiting&&!live&&(DateTime.Now-started).TotalSeconds>30)Fail("启动超时。请核对 Node.js 和绑定目录。");
     };
     timer.Start();
+  }
+  void Configure(){
+    if(setting||waiting)return;
+    if(live){
+      if(MessageBox.Show(this,"调整授权前需停止监听，未完成的取件可能中断。保存后请重新启动监听。","绑定与查找范围",MessageBoxButtons.OKCancel,MessageBoxIcon.Question)!=DialogResult.OK)return;
+      var p=child;
+      child=null;live=working=waiting=false;recent="";Summary();Notify("已停止",idle);
+      if(p!=null)try{p.StandardInput.Close();p.WaitForExit(1800);}catch{}finally{p.Dispose();}
+    }
+    setting=true;
+    try{
+      using(var w=new SetupWindow(false,remember.Checked,auto.Checked)){
+        if(w.ShowDialog(this)==DialogResult.OK){
+          var buf=w.Take();if(buf!=null){password.Clear();writing=true;remember.Checked=w.Remember;auto.Checked=w.Auto;writing=false;Begin(buf);}
+        }
+      }
+    }finally{setting=false;}
+  }
+  async void CheckUpdate(){
+    update.Enabled=false;update.Text="正在检查…";
+    try{
+      var found=await System.Threading.Tasks.Task.Run(()=>{
+        var req=(System.Net.HttpWebRequest)System.Net.WebRequest.Create("https://api.github.com/repos/cyjm0099/wechat-self-files/contents/dsh-wechat/package.json?ref=main");
+        req.UserAgent="WeChatSelf-Update";req.Accept="application/vnd.github.raw+json";req.AllowAutoRedirect=false;req.Timeout=10000;req.ReadWriteTimeout=10000;
+        using(var r=req.GetResponse())using(var reader=new StreamReader(r.GetResponseStream())){
+          var data=new char[8192];int n=reader.ReadBlock(data,0,data.Length);
+          return System.Text.RegularExpressions.Regex.Match(new string(data,0,n),@"""version""\s*:\s*""(\d+\.\d+\.\d+)(?:-beta\.(\d+))?""");
+        }
+      });
+      if(!found.Success)throw new InvalidDataException();
+      var remote=new Version(found.Groups[1].Value+"."+(found.Groups[2].Success?found.Groups[2].Value:"65535"));
+      if(remote>Assembly.GetExecutingAssembly().GetName().Version){
+        if(MessageBox.Show(this,"发现新版源码。打开项目说明查看升级方式？","检查更新",MessageBoxButtons.YesNo)==DialogResult.Yes)
+          Process.Start(new ProcessStartInfo("https://github.com/cyjm0099/wechat-self-files"){UseShellExecute=true});
+      }else MessageBox.Show(this,"当前没有更高版本的公开源码。","检查更新");
+    }catch{if(!closing)Warn("未能读取 GitHub 版本，请检查网络。未更改程序。");}
+    finally{if(!closing){update.Enabled=true;update.Text="检查更新";}}
   }
   void OpenFolder(string name){
     var root=Environment.GetEnvironmentVariable("WECHAT_SELF_WORKSPACE");
@@ -213,12 +258,12 @@ class Window : Form {
   void Summary(){
     summary.Visible=live;password.Visible=!live;
     summary.Text=hasSaved?"已验证本机凭据  ·  仅向绑定账号回复":"本次已解锁  ·  未保存密码";
-    note.Text=live?"关闭窗口会保留托盘监听。右击托盘图标可暂停、恢复或退出。":"请先关闭旧版取件命令窗口。输入绑定时设置的独立密码。";
+    note.Text=live?"关闭窗口会保留托盘监听。右击托盘图标可暂停、恢复或退出。":"首次使用请点「绑定与查找范围」。已绑定请输入原密码。";
     title.Text=live?"微信取件已就绪":"微信取件";
     auto.Enabled=!waiting&&remember.Checked&&(!live||hasSaved);
     remember.Enabled=!waiting&&(!live||hasSaved);
     forget.Enabled=!waiting&&(hasSaved||Startup.Exists());
-    action.Enabled=toggle.Enabled=!waiting;
+    setup.Enabled=action.Enabled=toggle.Enabled=!waiting;
     action.Text=toggle.Text=waiting?"处理中…":!live?"启动监听":working?"暂停监听":"恢复监听";
     password.Enabled=!waiting;
   }
@@ -228,6 +273,7 @@ class Window : Form {
       waiting=true;Summary();Send(working?"PAUSE":"RUN");return;
     }
     if(!Visible){ShowPanel();return;}
+    if(!File.Exists(Paths.InApp(@"private\private.sqlite"))){Configure();return;}
     if(password.Text.Length<16){Warn("请输入首次绑定时设置的独立密码，至少 16 位。");password.Focus();return;}
     var buf=Encoding.UTF8.GetBytes(password.Text);password.Clear();Begin(buf);
   }
@@ -269,7 +315,7 @@ class Window : Form {
   void ProcessLine(string line){
     if(line=="READY"){
       if(pending==null||live)return;
-      var saved=usingStored||(remember.Checked&&Login.Save(pending));
+      var saved=usingStored||(pending.Length>0&&remember.Checked&&Login.Save(pending));
       Login.Wipe(pending);pending=null;
       if(!remember.Checked&&hasSaved&&!Login.Forget()){notice="原凭据未能清除，请检查 Windows 凭据管理器。";}
       hasSaved=saved;
@@ -280,25 +326,66 @@ class Window : Form {
     }
     if(line=="LISTENING"){
       bool first=!working;working=true;waiting=false;
-      Notify("监听中",good);Summary();
+      Notify("监听中",good);Summary();if(!first&&recent.Length>0)status.Text=recent;
       if(first&&notice.Length==0){
         Hide();
         if(!automatic)tray.ShowBalloonTip(2500,"微信取件已启动","双击托盘图标打开设置，右击可暂停或退出。",ToolTipIcon.Info);
       }else if(notice.Length>0){Warn(notice);notice="";}
       automatic=false;return;
     }
-    if(line=="BUSY"){Notify("正在处理取件请求",good);return;}
+    if(line.StartsWith("STEP ")){
+      var phase=line.Substring(5);
+      Notify(phase=="PACK"?"正在核对并压缩文件":phase=="UPLOADING"?"正在上传文件":phase=="SUBMITTING"?"正在提交至微信":phase=="REQUESTING_UPLOAD"?"准备上传":phase=="SERVER_ACCEPTED"?"微信接口已受理":phase=="FOLDERS"?"正在查找文件夹":phase=="SEARCH"?"正在查找文件":phase=="DSH"?"正在等待 DSH":"正在核对请求",good);return;
+    }
+    if(line.StartsWith("RESULT ")){
+      switch(line.Substring(7)){
+        case "SERVER_ACCEPTED":recent="微信接口已受理，请以手机收件为准。";break;
+        case "LISTED":recent="已返回候选列表，3 分钟内可继续选择。";break;
+        case "INFO":case "CHECKLIST":case "FILTERED":recent="已回复查询。";break;
+        case "NO_MATCH":recent="未找到文件，请检查目录和关键词。";break;
+        case "UNKNOWN":case "UPLOAD_UNCERTAIN":recent="回执不明，请先查收，勿重复发送。";break;
+        case "SCAN_FAILED":recent="查找失败，请检查目录权限。";break;
+        case "SELECTION_EXPIRED":recent="文件列表过期，请重新查找。";break;
+        case "FILE_CHANGED":recent="文件已变化，请重新查找。";break;
+        case "API_REJECTED":recent="微信返回异常，请先在手机核对。";break;
+        case "OUTBOX_NOT_FOUND":recent="待发送目录里没找到文件。要在工作区查找，请发「查找 文件名」。";break;
+        case "MULTIPLE_FILES":recent="有多个同名文件。请发「查找 文件名」，再按编号选择。";break;
+        case "BAD_PATH":case "NOT_REGULAR":case "FILE_NOT_FOUND":case "UNSAFE_FILE":case "SIZE_OR_LINK":
+          recent="文件不可用。请核对名称、支持格式、大小和目录权限。";break;
+        case "INVALID_NUMBER":case "BAD_DETAIL_NUMBER":case "PAGE_BOUNDARY":case "PAGE_NO_MATCH":
+          recent="本页没有对应结果。请按本页编号选择或重新查找。";break;
+        case "AWAIT_CONFIRM":case "MANIFEST":recent="请在手机核对打包清单和确认码，或回复「取消」。";break;
+        case "CODE_MISMATCH":recent="确认码不匹配。请核对手机上的最新清单。";break;
+        case "BATCH_STOPPED":case "BATCH_LIMIT":recent="批量取件已停止。请先核对手机上已收到的文件。";break;
+        case "ALREADY_ATTEMPTED_FILE":recent="相同文件此前已尝试发送。请先查看原消息，本次未重发。";break;
+        case "DSH_CHECK_OK":recent="DSH 自检通过，未发送文件。";break;
+        case "DSH_CHECK_OFFLINE":case "DSH_CHECK_TIMEOUT":case "DSH_CHECK_INVALID":case "DSH_CHECK_ERROR":
+        case "DSH_TIMEOUT":case "DSH_MISMATCH":case "DSH_NO_MATCH":
+          recent="请检查 DSH 插件和工作区，或发「查找 关键词」在本机搜索。";break;
+        case "CANCELLED":recent="已取消本次选择。";break;
+        case "CLARIFY":case "SEARCH_HINT":recent="请按手机上的提示补充查找条件。";break;
+        case "DETAILS":recent="已回复文件详情。";break;
+        case "COMMAND_EXPIRED":recent="指令已过期，请重新查找。";break;
+        case "BEFORE_UPLOAD_STOP":recent="上传前已停止。请检查文件、目录权限和网络。";break;
+        case "UPLOAD_UNCONFIRMED":case "SUBMIT_UNCONFIRMED":case "STOPPED_UNCONFIRMED":
+          recent="结果不明，请先在手机查收，勿重复发送。";break;
+        default:recent="请先核对手机消息，再检查运行记录。提示代码 "+line.Substring(7);break;
+      }
+      return;
+    }
+    if(line=="BUSY"){recent="";Notify("正在处理取件请求",good);return;}
     if(line=="OFFLINE"){Notify("网络异常，等待重连",alert);return;}
     if(line=="PAUSED"){working=waiting=false;Summary();Notify("已暂停",idle);return;}
     if(!line.StartsWith("ERROR "))return;
     string error=line.Substring(6);
     switch(error){
       case "ALREADY_LISTENING":Fail("已有取件程序运行。请关闭旧窗口，再启动托盘版。");break;
-      case "NOT_PAIRED":Fail("未找到本人绑定。请使用原绑定目录。");break;
-      case "NOT_ENABLED":case "BINDING_CHANGED":Fail("发送已停用或绑定有变化，请在原程序中核对。");break;
+      case "NOT_PAIRED":Fail("未找到本人绑定。请点击「绑定与查找范围」。");break;
+      case "NOT_ENABLED":case "BINDING_CHANGED":Fail("发送已停用或绑定有变化，请点「绑定与查找范围」核对。");break;
       case "INVALID_PASSPHRASE_OR_TAMPER":case "PASSPHRASE_TOO_SHORT":case "PASSPHRASE_REQUIRED_OR_BAD_STORE":
         Fail("无法解锁绑定，请核对原密码及原目录。未更改绑定。");break;
-      case "SESSION_EXPIRED":Fail("微信登录失效。请在原程序重新授权后启动。");break;
+      case "INVALID_SCOPE":Fail("目录配置损坏，已停止监听。请退出并检查 private 下的 scope-v1.json。");break;
+      case "SESSION_EXPIRED":Fail("微信登录失效。请在设置中停用发送并重绑同一账号。");break;
       default:Fail("监听未启动或已停止，请检查工作区、网络及本机授权。 "+error);break;
     }
   }
@@ -322,6 +409,12 @@ static class Program {
     try{
       SetProcessDPIAware();Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
       if(args.Length==1&&args[0]=="--render-test"){
+        using(var w=new SetupWindow(true)){
+          w.ShowInTaskbar=false;w.Opacity=0;w.Show();w.PerformLayout();
+          using(var bmp=new Bitmap(w.Width,w.Height)){
+            w.DrawToBitmap(bmp,new Rectangle(Point.Empty,w.Size));bmp.Save(Paths.InApp("setup-preview.png"),System.Drawing.Imaging.ImageFormat.Png);
+          }
+        }
         using(var w=new Window(null,false,true)){
           w.ShowInTaskbar=false;w.Opacity=0;w.Show();w.PerformLayout();
 

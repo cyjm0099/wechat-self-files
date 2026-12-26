@@ -156,7 +156,7 @@ async function main(){
   await run(msg('取件状态',{group_id:'g'}),'IGNORED');
   await run(msg('取件帮助',{from_user_id:'unknown'}),'IGNORED');
   await run('取件状态','INFO');
-  ok(reply.includes('1.8 Beta 6')&&reply.includes('暂无有效列表')&&!reply.includes(base)&&!reply.includes(account.owner));
+  ok(reply.includes('1.9 Beta 1')&&reply.includes('暂无有效列表')&&!reply.includes(base)&&!reply.includes(account.owner));
   await run('取件帮助','INFO');ok(reply.includes('直接')&&scans===beforeUi);
   await run('查找 月报','LISTED');const oldPage=ids();
   await run('上一页','PAGE_BOUNDARY');

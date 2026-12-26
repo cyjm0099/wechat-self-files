@@ -31,7 +31,8 @@ async function worker(folder,control,report,workspace=layout,transport=client())
         lock=exclusive(folder);
         db=vault(folder,codec);account=db.load();
         check(account,'NOT_PAIRED');check(account.enabled,'NOT_ENABLED');
-        work=workspace();
+        require('./scope.cjs').read(folder);
+        work=workspace===layout?workspace(undefined,true):workspace();
         report('READY');continue;
       }
       if(line==='RUN'&&!running){

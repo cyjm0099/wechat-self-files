@@ -4,7 +4,7 @@ here=Path(__file__).resolve().parent
 with tempfile.TemporaryDirectory(dir=here.parent) as td:
  d=Path(td)
  (d/'dsh-wechat').mkdir()
- for n in ['dsh-wechat/intent.cjs','intent-bridge.cjs','followup.cjs','selection.cjs','read-tools.cjs','dialogue.cjs','batch.cjs','interpret.cjs','tray-agent.cjs','channel.cjs','remote.cjs','local.cjs','drive.cjs','global.cjs','workspace.cjs','workspace-rules.md']:
+ for n in ['dsh-wechat/intent.cjs','intent-bridge.cjs','followup.cjs','selection.cjs','read-tools.cjs','dialogue.cjs','batch.cjs','interpret.cjs','tray-agent.cjs','channel.cjs','remote.cjs','local.cjs','drive.cjs','global.cjs','workspace.cjs','scope.cjs','workspace-rules.md']:
   shutil.copyfile(here/n,d/n)
  def append(n,v):
   with (d/n).open('a',encoding='utf8') as f:f.write('\n'+v+'\n')
@@ -41,6 +41,16 @@ db.save(first,null);db.save({...first,enabled:true},first);db.close();""")
         w.Begin(Encoding.UTF8.GetBytes("测试离线-abc1234567890"));
         w.Until(()=>w.working&&!w.waiting);
         File.AppendAllText(Paths.InApp("test.log"),"Ready "+Startup.Exists()+" "+w.hasSaved);
+        foreach(var test in new[]{ "AWAIT_CONFIRM 清单","SERVER_ACCEPTED 手机收件","UNKNOWN 勿重复","DSH_TIMEOUT 插件","OUTBOX_NOT_FOUND 查找","MULTIPLE_FILES 同名","BATCH_STOPPED 核对","ALREADY_ATTEMPTED_FILE 未重发","CANCELLED 已取消"}){
+          var fields=test.Split(' ');
+          w.ProcessLine("BUSY"); w.ProcessLine("RESULT "+fields[0]);w.ProcessLine("LISTENING");
+          if(!w.status.Text.Contains(fields[1]))throw new Exception(fields[0]+" feedback missing");
+        }
+        w.ProcessLine("BUSY");w.ProcessLine("STEP UPLOADING");
+        if(!w.status.Text.Contains("正在上传"))return 8;
+        w.ProcessLine("LISTENING");
+        if(w.status.Text!="监听中")return 7;
+        File.AppendAllText(Paths.InApp("test.log")," Feedback OK");
         w.Toggle();w.Until(()=>!w.working&&!w.waiting);
         File.AppendAllText(Paths.InApp("test.log")," Paused");
         w.Toggle();w.Until(()=>w.working&&!w.waiting);
@@ -61,6 +71,6 @@ db.save(first,null);db.save({...first,enabled:true},first);db.close();""")
  def run(args):
   return subprocess.run(args,cwd=d,creationflags=subprocess.CREATE_NO_WINDOW,timeout=45)
  run(['node','fake.cjs']).check_returncode()
- run([os.environ['WINDIR']+r'\Microsoft.NET\Framework64\v4.0.30319\csc.exe','/nologo','/codepage:65001','/target:winexe','/r:System.Windows.Forms.dll','/r:System.Drawing.dll','/r:Microsoft.CSharp.dll','Window.cs']).check_returncode()
+ run([os.environ['WINDIR']+r'\Microsoft.NET\Framework64\v4.0.30319\csc.exe','/nologo','/codepage:65001','/target:winexe','/r:System.Windows.Forms.dll','/r:System.Drawing.dll','/r:Microsoft.CSharp.dll','Window.cs',str(here/'SetupWindow.cs')]).check_returncode()
  p=run([str(d/'Window.exe')])
  print((d/'test.log').read_text('utf8'));p.check_returncode()

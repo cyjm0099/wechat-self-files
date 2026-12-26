@@ -11,7 +11,7 @@ const follow=require('./followup.cjs');
 const choice=require('./selection.cjs');
 const tools=require('./read-tools.cjs');
 const dialogue=require('./dialogue.cjs');
-const scopeLabel=()=>(process.env.WECHAT_SELF_SCOPE==='fixed'?'本机固定盘和工作区':'仅工作区');
+const scopeLabel=()=>require('./scope.cjs').label();
 const DAY=86400000,MAX=8640000000000000;
 function dateFilter(input,now){
   const d=new Date(now+8*3600000);
@@ -75,7 +75,7 @@ function parse(text,now=Date.now()){
 }
 function size(n){return n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KB':(n/1048576).toFixed(1)+' MB'}
 function date(t){return new Date(t+28800000).toISOString().slice(0,16).replace('T',' ')}
-function createSearch(engine=drive,clock=Date.now,extract=async()=>null){
+function createSearch(engine=drive,clock=Date.now,extract=async()=>null,progress=()=>{}){
   let pending=null,recent=null,conversation=null,serial=0,timer;
   function clear(){clearTimeout(timer);pending=null;recent=null;conversation=null}
   function waiting(s){
@@ -258,7 +258,7 @@ function createSearch(engine=drive,clock=Date.now,extract=async()=>null){
       const note=waiting(s)?(waiting(s).need==='review'?'材料核对结果可查看':'等待补充关键词'):prior?.plan?'文件夹清单待确认':prior?.choices?'本页 '+prior.choices.size+' 项':state?'刚才的取件记录有效':'暂无有效列表';
       await reply(action.help?
         '核对 开题报告、任务书 · 电脑在线吗 · 这几份一共多大\n查找 月报 · 详情 2 · 上一页 · 下一页\n只看 PDF · 最新两份发我 · 恢复本页 · 看看剩下的 · 取消\n回编号或「都发我」会直接取件。文件夹打包需确认。':
-        '微信取件 1.8 Beta 6 · 监听中\n查找范围 · '+scopeLabel()+'\n'+note+(ttl?'，剩约 '+ttl+' 秒':''));
+        '微信取件 1.9 Beta 1 · 监听中\n查找范围 · '+scopeLabel()+'\n'+note+(ttl?'，剩约 '+ttl+' 秒':''));
       return {phase:'INFO'};
     }
     if(action.action==='selectionHint'){
@@ -370,6 +370,7 @@ function createSearch(engine=drive,clock=Date.now,extract=async()=>null){
       }
       clear();
       try{
+        progress('STEP '+(prior.plan.selection.zip?'PACK':'CHECK'));
         const files=batch.finish(prior.plan,engine,snapshotGlobal);
         check(clock()<prior.expires,'SELECTION_EXPIRED');
         return {files};

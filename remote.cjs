@@ -185,11 +185,12 @@ async function listen(w,store,channel,s,settings={}){
       transmit:(a,f,stage)=>original.transmit(a,f,phase=>{
         if(phase!=='SERVER_ACCEPTED')signal.throwIfAborted();
         stage(phase);
+        notify('STEP '+phase);
       })};
   }
-  const since=Date.now(),search=createSearch(undefined,Date.now,(description,options)=>require('./intent-bridge.cjs').extract(w,description,signal,options));let cursor='',errors=0;
+  const since=Date.now(),search=createSearch(undefined,Date.now,(description,options)=>require('./intent-bridge.cjs').extract(w,description,signal,options),notify);let cursor='',errors=0;
   log('监听已开启，仅受理启动后本人私聊发来的明确取件指令。关闭窗口即停止。');
-  log((process.env.WECHAT_SELF_SCOPE==='fixed'?'已允许搜索本机固定磁盘。':'仅搜索工作区。')+'查找 关键词、查找 昨天 关键词、全局发送 完整文件名。候选列表只发给本人。');
+  log(('查找范围 · '+require('./scope.cjs').label()+'。')+'查找 关键词、查找 昨天 关键词、全局发送 完整文件名。候选列表只发给本人。');
   log('工作区 '+w.base+'\n发送 文件名   从 02-待发送文件 取件\n发送 ./文件名   从工作区根目录取件\n发送 项目名/文件名   从指定目录取件\nDSH 发送 文件名   需先安装配套 DSH 插件');
   try{
   notify('LISTENING');
@@ -213,6 +214,7 @@ async function listen(w,store,channel,s,settings={}){
       if(signal?.aborted)return;
       const q=command(s,m,since,Date.now(),search);if(!q)continue;
       notify('BUSY');
+      notify('STEP '+(q.global?.action==='folders'?'FOLDERS':q.global?.action==='search'?'SEARCH':q.dsh?'DSH':'CHECK'));
       let phase,detail;
       try{phase=await processOne(layout(w.base),store,channel,s,m,since,(...args)=>lookup(...args,signal),search)}
       catch(e){
@@ -223,6 +225,7 @@ async function listen(w,store,channel,s,settings={}){
           detail=phase;phase=saved;
         }else if(e.code==='ENOENT')phase='FILE_NOT_FOUND';
       }
+      if(!['DUPLICATE','IGNORED'].includes(phase))notify('RESULT '+(/^[A-Z0-9_]+$/.test(phase)?phase:'UNKNOWN'));
       notify('LISTENING');
       if(phase==='DUPLICATE'||phase==='IGNORED')continue;
       const event=JSON.stringify({at:new Date().toISOString(),id:q.id,phase,detail});

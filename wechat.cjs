@@ -29,7 +29,7 @@ async function mcp(call,store){
     try{
       if(q.method==='initialize'){
         started=true;
-        reply.result={protocolVersion:'2025-06-18',capabilities:{tools:{}},serverInfo:{name:'wechat-self-file',version:'1.8.0-beta.6'}};
+        reply.result={protocolVersion:'2025-06-18',capabilities:{tools:{}},serverInfo:{name:'wechat-self-file',version:'1.9.0-beta.1'}};
       }else if(q.method==='ping')reply.result={};
       else if(!ready)reply.error={code:-32600,message:'Not initialized'};
       else if(q.method==='tools/list')reply.result={tools:tools(store.load()?.enabled===true)};
@@ -47,7 +47,7 @@ async function mcp(call,store){
 function qrLibrary(){
   const lib=path.join(path.dirname(process.execPath),'node_modules','npm','node_modules','qrcode-terminal');
   const local=path.join(__dirname,'node_modules','qrcode-terminal');
-  for(const dir of [lib,local]){
+  for(const dir of [local,lib]){
     if(fs.existsSync(path.join(dir,'package.json')))return require(dir);
   }
   check(false,'QR_MODULE_MISSING');
@@ -83,7 +83,7 @@ function protectionTest(f){
   try{return f(f(input),true).equals(input)}catch{return false}
 }
 async function menu(){
-  console.log('\n微信收件 1.8 Beta 6 · 仅本人 ClawBot 私聊\n');
+  console.log('\n微信收件 1.9 Beta 1 · 仅本人 ClawBot 私聊\n');
   console.log('1  首次绑定 / 重新绑定同一账号');
   console.log('2  查看绑定状态');
   console.log('3  启用发送（不会立即发文件）');
@@ -108,10 +108,10 @@ async function menu(){
 }
 async function main(args){
   const root=__dirname,out=path.join(root,'待发送'),privateDir=path.join(root,'private');
-  if(args[0]==='--check-launcher'){console.log('WeChatSelf 1.8.0-beta.6 offline');return}
+  if(args[0]==='--check-launcher'){console.log('WeChatSelf 1.9.0-beta.1 offline');return}
   if(args.includes('listen')){
-    console.log('微信取件 1.8 Beta 6 | 仅本人 ClawBot 私聊。关闭窗口停止监听。');
-    console.log('输入绑定时的密码后，可通过本人微信查找和取回配置范围内的文件，默认仅限工作区。');
+    console.log('微信取件 1.9 Beta 1 | 仅本人 ClawBot 私聊。关闭窗口停止监听。');
+    console.log('输入绑定时的密码后，可通过本人微信查找和取回配置范围内的文件，范围以本机设置为准。');
   }
   if(!args.length){console.log('doctor | bind | refresh | enable | disable | status [ID] | preview NAME | send NAME ID SHA256 | mcp');return}
   if(args.length===1&&args[0]==='menu')return menu();
@@ -191,7 +191,7 @@ async function main(args){
       check(old,'NOT_PAIRED');
       if(op==='enable'){
         console.log('核对是你本人扫码且由本人私聊完成核对。账号指纹 '+old.pin);
-        console.log('启用后，MCP 工具可提交待发送目录中的文件。开启监听后，绑定的本人私聊可查找并取回'+(process.env.WECHAT_SELF_SCOPE==='fixed'?'本机固定盘及工作区':'工作区')+'内允许的文件。');
+        console.log('启用后，MCP 工具可提交待发送目录中的文件。开启监听后，绑定的本人私聊可查找并取回'+require('./scope.cjs').label()+'内允许的文件。');
         check(await ask('同意以上范围，请输入账号指纹最后 8 位：')===old.pin.slice(-8),'CANCELLED');
       }
       store.save({...old,enabled:op==='enable'},old);

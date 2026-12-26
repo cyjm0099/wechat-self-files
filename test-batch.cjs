@@ -26,7 +26,7 @@ const channel={
   }
 };
 let fixture=null,scans=0;
-const engine={folders:q=>drive.folders(q,[scope]),collect:drive.collect,scan:q=>{scans++;return fixture||drive.scan(q,[scope])},recheck:f=>{
+const engine={folders:q=>drive.folders(q,[scope]),collect:f=>drive.collect(f,[scope]),scan:q=>{scans++;return fixture||drive.scan(q,[scope])},recheck:f=>{
   if(fixture){assert.equal(drive.stamp(f.file),f.key);return f}
   return drive.recheck(f,[scope])
 }};
