@@ -8,7 +8,9 @@ function filters(text,now,dateFilter){
   const formats=[...new Set(Array.from(text.matchAll(/(?<![a-z])(?:pdf|word|docx|pptx?|excel|xlsx|csv|zip|txt|md|jpe?g|png|webp)(?![a-z])/ig),m=>m[0].toLowerCase()))];
   const dates=text.match(/\d{4}-\d{2}-\d{2}|今天|昨天|前天|前几天|这几天|最近几天|最近一周|近一周|上周|这周|本周|近(?:[一二两三四五六七八九十]|\d+)天/g)||[];
   if(letters.length>1||dates.length>1||formats.length>1||/上个?月|本月|这月|去年|今年|上星期|(?:\d+|[一二三四五六七八九十]+)月|天前|不含|排除|不要|除了|上周[一二三四五六日天]|(?:本|这)周[一二三四五六日天]/.test(text))return null;
-  const drive=letters[0]||'',extensions=names[formats[0]]||[];
+  const editableCV=/简历/.test(text)&&/能编辑|可编辑|可以修改|能改|可以编辑/.test(text);
+  if(editableCV&&formats.length&&!['word','docx'].includes(formats[0]))return null;
+  const drive=letters[0]||'',extensions=names[formats[0]]||(editableCV?names.word:[]);
   let from=0,to=8640000000000000,when=dates[0]||'';
   if(when){
     if(/^(?:本周|这周|上周)$/.test(when)){
@@ -36,7 +38,9 @@ function acceptable(term,text){
 }
 // Conservative offline fallback for a single named item. Never guess an attachment.
 function fallback(raw){
-  const words=raw.replace(/(?:请|麻烦|帮我|给我|我想要|我要找|我想找|找一下|找下|找找|查找|搜索|寻找|取回|发给我|发送给我|发我|传给我|传我|一下|一份|那一份|那份|那一版|最新版|最新的|昨天|今天|前天|前几天|这几天|最近几天|最近一周|近一周|本周|上周|这周|近[一二两三四五六七八九十\d]+天|最近|修改过的|修改的|修改过|修改|生成的|写的|做的|电脑里的|电脑上的|我的|应该是|可能是|好像是|格式|[a-z]盘|pdf|word|docx|pptx?|excel|xlsx|txt|md|zip|jpe?g|png|webp|csv|\d{4}-\d{2}-\d{2})/gi,' ')
+  const role=/^(?:请|麻烦)?(?:帮我)?(?:找一下|找|查找|把|将|发我|发给我|我想要)(?:我)?(?:用来)?(?:投递?|应聘|申请)([\p{L}\d]{2,16}?)(?:岗位|方向|职位)?的?(?:那份)?(?:个人)?简历(?:发我|发给我|传给我)?[。！!]?$/u.exec(raw.replace(/\s+/g,''));
+  if(role&&acceptable(role[1],raw)&&!/[和与或]/.test(role[1]))return [role[1],'简历'];
+  const words=raw.replace(/(?:请|麻烦|帮我|给我|我想要|能编辑|可编辑|可以修改|能改|可以编辑|我要找|我想找|找一下|找下|找找|查找|搜索|寻找|取回|发给我|发送给我|发我|传给我|传我|一下|一份|那一份|那份|那一版|最新版|最新的|昨天|今天|前天|前几天|这几天|最近几天|最近一周|近一周|本周|上周|这周|近[一二两三四五六七八九十\d]+天|最近|修改过的|修改的|修改过|修改|生成的|写的|做的|电脑里的|电脑上的|我的|应该是|可能是|好像是|格式|[a-z]盘|pdf|word|docx|pptx?|excel|xlsx|txt|md|zip|jpe?g|png|webp|csv|\d{4}-\d{2}-\d{2})/gi,' ')
     .split(/[\s，,。？！!?《》.]+/u).map(x=>x.replace(/^(?:把|将|找|搜|的|上|里)+|(?:吧|的)$/gu,'')).filter(Boolean);
   if(words.length!==1)return null;
   const core=words[0]==='个人简历'?'简历':words[0];

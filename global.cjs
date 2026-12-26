@@ -8,6 +8,7 @@ const {interpret}=require('./interpret.cjs');
 const {snapshot}=require('./local.cjs');
 const batch=require('./batch.cjs');
 const follow=require('./followup.cjs');
+const choice=require('./selection.cjs');
 const scopeLabel=()=>(process.env.WECHAT_SELF_SCOPE==='fixed'?'本机固定盘和工作区':'仅工作区');
 const DAY=86400000,MAX=8640000000000000;
 function dateFilter(input,now){
@@ -84,7 +85,7 @@ function createSearch(engine=drive,clock=Date.now,extract=async()=>null){
     if(clock()>=state.expires)return;
     clear();
     const id=ids.length===1?ids[0]:null;
-    recent={page:state.fullPage||state.choices,file:state.choices.get(id),id,pin:state.pin,opened:clock(),expires:state.expires,
+    recent={peers:state.formatQuestion&&state.groups?state.groups:state.choices,page:state.fullPage||state.choices,file:state.choices.get(id),id,pin:state.pin,opened:clock(),expires:state.expires,
       remaining:new Map([...state.choices].filter(([n])=>!ids.includes(n)))};
     timer=setTimeout(clear,Math.max(1,state.expires-clock()));timer.unref();
   }
@@ -95,6 +96,8 @@ function createSearch(engine=drive,clock=Date.now,extract=async()=>null){
     const active=valid(s)&&pending.choices&&!pending.folders?pending:null;
     if(active||canRecall(s)){
       if(!active&&action?.action==='cancel')return action;
+      const intent=action?.action==='multiple'?null:choice.resolve(text,active,canRecall(s));
+      if(intent)return intent;
       const extra=follow.route(text,action,active,canRecall(s));
       if(extra?.action==='counterpart'&&!recent?.file)return null;
       if(extra)return extra;
@@ -145,17 +148,21 @@ function createSearch(engine=drive,clock=Date.now,extract=async()=>null){
     if(state.offset<state.items.length)text+=' · 下一页';
     text+=' · 取消';
     if(state.offset===state.items.length&&state.total>state.items.length)text+='\n仅显示部分结果，可缩小范围。';
+    state.formatQuestion=!state.folders&&choice.pair(choices);
+    state.groups=null;
+    if(state.formatQuestion)text+='\n这份材料要 PDF 还是 Word？回格式直接取件。';
     state.choices=state.fullPage=choices;state.opened=clock();
     await reply(text);
     state.expires=clock()+180000;arm(state);
     return {phase:'LISTED'};
   }
-  async function showSubset(state,choices,label,reply){
+  async function showSubset(state,choices,label,reply,groups=null){
     const remaining=Math.ceil((state.expires-clock())/1000);
     if(remaining<=0)return {phase:'SELECTION_EXPIRED'};
     let text=label+' · '+choices.size+' 份';
     for(const [n,f] of choices)text+='\n'+n+'. '+shortName(f,state)+' · '+size(f.size);
-    text+='\n\n回列表编号取件 · 详情';
+    const formatQuestion=choice.pair(choices);
+    text+=formatQuestion?'\n\n要 PDF 还是 Word？回格式或「能编辑的那个」直接取件。':'\n\n回列表编号取件 · 详情';
     if(choices.size>1)text+=' · 都发我';
     if(state.fullPage.size>choices.size)text+=' · 恢复本页';
     if(state.history?.length)text+=' · 上一页';
@@ -163,7 +170,7 @@ function createSearch(engine=drive,clock=Date.now,extract=async()=>null){
     text+=' · 取消\n原列表还剩约 '+remaining+' 秒。';
     const opened=clock();
     await reply(text);
-    if(clock()<state.expires)arm({...state,choices,opened});
+    if(clock()<state.expires)arm({...state,choices,opened,formatQuestion,groups:formatQuestion?groups:null});
     return {phase:'FILTERED'};
   }
   async function handle(action,s,created,reply){
@@ -173,9 +180,33 @@ function createSearch(engine=drive,clock=Date.now,extract=async()=>null){
       const ttl=state?Math.max(0,Math.ceil((state.expires-clock())/1000)):0;
       const note=prior?.plan?'文件夹清单待确认':prior?.choices?'本页 '+prior.choices.size+' 项':state?'刚才的取件记录有效':'暂无有效列表';
       await reply(action.help?
-        '查找 月报 · 详情 2 · 上一页 · 下一页\n只看 PDF · 恢复本页 · 看看剩下的 · 取消\n回编号或「都发我」会直接取件。文件夹打包需确认。':
-        '微信取件 1.8 Beta 3 · 监听中\n查找范围 · '+scopeLabel()+'\n'+note+(ttl?'，剩约 '+ttl+' 秒':''));
+        '查找 月报 · 详情 2 · 上一页 · 下一页\n只看 PDF · 最新两份发我 · 恢复本页 · 看看剩下的 · 取消\n回编号或「都发我」会直接取件。文件夹打包需确认。':
+        '微信取件 1.8 Beta 4 · 监听中\n查找范围 · '+scopeLabel()+'\n'+note+(ttl?'，剩约 '+ttl+' 秒':''));
       return {phase:'INFO'};
+    }
+    if(action.action==='selectionHint'){
+      if(!prior?.choices||prior.folders||created<prior.opened)return {phase:'SELECTION_EXPIRED'};
+      await reply(action.message);return {phase:'INFO'};
+    }
+    if(action.action==='otherGroups'){
+      if(!canRecall(s)||created<recent.opened)return {phase:'SELECTION_EXPIRED'};
+      const items=choice.alternatives(action,recent);
+      if(!items){
+        await reply('没能从刚才的列表唯一确定另外的方向和格式。请重新查找并按编号选择，未发送。');
+        return {phase:'PAGE_NO_MATCH'};
+      }
+      const choices=new Map(items.map(item=>[++serial,item]));
+      prior={pin:recent.pin,choices,fullPage:choices,expires:recent.expires,opened:recent.opened,items,offset:items.length,duplicates:new Set()};
+      if(!action.send)return showSubset(prior,choices,'另外的方向',reply);
+      action={action:'multiple',numbers:[...choices.keys()],zip:false,contextual:true};
+    }
+    if(action.action==='selection'){
+      if(!prior?.choices||prior.folders||created<prior.opened)return {phase:'SELECTION_EXPIRED'};
+      if(!action.send){
+        const selected=new Map(action.numbers.map(n=>[n,prior.choices.get(n)]));
+        return showSubset(prior,selected,action.label,reply);
+      }
+      action={action:'multiple',numbers:action.numbers,zip:false,contextual:true};
     }
     if(action.action==='remainingPreview'){
       if(!prior?.remainingView||created<prior.opened)return {phase:'SELECTION_EXPIRED'};
@@ -236,13 +267,17 @@ function createSearch(engine=drive,clock=Date.now,extract=async()=>null){
         await reply('原列表已过期，请重新查找。未发送。');
         return {phase:'SELECTION_EXPIRED'};
       }
+      if(result?.missing){
+        await reply('本页没能一一匹配你要的文件和格式，未发送。可换个条件或回编号取件。');
+        return {phase:'PAGE_NO_MATCH'};
+      }
       if(!result||!result.numbers.every(n=>prior.choices.has(n))){
         await reply('没能在当前列表确定匹配项，未发送。可回复编号、「恢复本页」或重新查找。');
         return {phase:'PAGE_NO_MATCH'};
       }
       if(!result.send){
         const selected=new Map(result.numbers.map(n=>[n,prior.choices.get(n)]));
-        return showSubset(prior,selected,result.label,reply);
+        return showSubset(prior,selected,result.label,reply,result.focus?prior.choices:null);
       }
       action={action:'multiple',numbers:result.numbers,zip:result.zip,contextual:true};
     }

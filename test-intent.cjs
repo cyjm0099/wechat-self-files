@@ -103,6 +103,16 @@ async function main(){
   const timeout=createSearch(engine,()=>now,(t,opts)=>extract(work,t,signal,{...opts,limit:0}));
   ok(await run('DSH 自检',timeout)==='DSH_CHECK_TIMEOUT'&&reply.includes('45 秒'));
   ok(files===1&&scans===initialScans&&fs.readdirSync(work.tmp).length===0);
+  const roleRequest='把投嵌入式岗位的简历发我';
+  answer=JSON.stringify({terms:['嵌入式','简历']});
+  ok(await run(roleRequest)==='NO_MATCH');
+  ok(query.terms.join(',')==='嵌入式,简历'&&query.exact==='');
+  const localOnly=createSearch(engine,()=>now,async()=>null);
+  ok(await run(roleRequest,localOnly)==='NO_MATCH');
+  ok(query.terms.join(',')==='嵌入式,简历'&&query.exact==='');
+  ok(await run('把能编辑的简历发我',localOnly)==='LISTED');
+  ok(query.extensions.join(',')==='.docx'&&!reply.includes('应聘简历.PDF')&&files===1);
+  ok(await run('找能编辑的 PDF 简历',localOnly)==='SEARCH_HINT'&&files===1);
   console.log(JSON.stringify({intent_checks:checks,mock_prompts:calls,network:false,real_sends:0,mock_files:files,existing_session:true}));
 }
 main().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>{

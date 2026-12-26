@@ -90,22 +90,44 @@ function route(text,action,active,recent){
       return {action:'counterpart',text};
     return null;
   }
-  if(!explicitFilter.test(body)&&!delivery.test(body)&&
-    !/^(?:刚才|这些|本页|上面|那份|那两个|这几个|剩下|里面|其中|上一条|第[一二两三四五六1-6](?:份|个|条|项)|最大|最小|最新|最早)/.test(body))return null;
+  // Short descriptions after a list may identify an item without an explicit verb.
+  // Only route them when they actually match words from visible file names.
   const table=rows(active.choices,text);
-  if(action?.action==='search'&&!explicitFilter.test(body)&&!rank.test(body)&&!ordinal.test(body)&&
+  const focus=table.some(r=>r.hits.length>0)&&
+    (/^(?:我想投|我要投|我投|投递|用来投|我想要|我说的是|我要|就要|选|要|换成|换个|改成)/.test(body)||
+     /(?:的那份|的那个|那版|那一份|方向的|岗位的|那份|那一版)$/.test(body)||
+     table.some(r=>r.hits.includes(body)));
+  if(!focus&&!explicitFilter.test(body)&&!delivery.test(body)&&
+    !/^(?:刚才|这些|本页|上面|那份|那两个|这几个|剩下|里面|其中|上一条|第[一二两三四五六1-6](?:份|个|条|项)|最大|最小|最新|最早)/.test(body))return null;
+  if(!focus&&action?.action==='search'&&!explicitFilter.test(body)&&!rank.test(body)&&!ordinal.test(body)&&
      !/刚才|上面|这些|其中|本页|剩下|那份|那几个/.test(body)&&
      (!formats(body).length||table.every(row=>row.hits.length===0)))return null;
   // A new named search without contextual cues still follows the normal search path.
   if(!explicitFilter.test(body)&&!rank.test(body)&&!ordinal.test(body)&&
     !/刚才|上面|这些|其中|本页|剩下|那份|那几个/.test(body)&&!table.some(r=>r.hits.length))return null;
-  return {action:'followup',text,table};
+  return {action:'followup',text,table,focus};
 }
 function counterpart(text,recent){
   const types=formats(text);
   if(types.length!==1||exclusion.test(text))return [];
   return [...recent.page].filter(([n,f])=>n!==recent.id&&stem(f)===stem(recent.file)&&
     f.dir===recent.file.dir&&types.includes('.'+extOf(f))).map(([n])=>n);
+}
+// Keep each direction bound to its own format. Never form a Cartesian product.
+// A conflict, missing target or unparsed mixed request must not release files.
+function pairedTerms(t,words,eligible){
+  const parts=t.split(/以及|还有|和|与|跟|、|，|,/);
+  if(parts.length!==words.length)return null;
+  const used=new Set(),selected=new Set();
+  for(const part of parts){
+    const names=words.filter(w=>part.includes(w)),types=formats(part);
+    if(names.length!==1||used.has(names[0])||(part.match(formatRx)||[]).length!==1)return null;
+    used.add(names[0]);
+    const hits=eligible.filter(r=>types.includes('.'+r.ext)&&r.hits.some(h=>h.includes(names[0])));
+    if(hits.length!==1||selected.has(hits[0]))return null;
+    selected.add(hits[0]);
+  }
+  return eligible.filter(r=>selected.has(r));
 }
 function evidence(text,table){
   const t=plain(text),types=formats(t);
@@ -119,6 +141,12 @@ function evidence(text,table){
     const any=/和|以及|还有|、|或|跟|及|与/.test(t);
     const hit=(r,w)=>r.hits.some(h=>h.includes(w));
     matches=matches.filter(r=>(any?unique.some(w=>hit(r,w)):unique.every(w=>hit(r,w)))!== (minus&&!excludingType));
+  }
+  const mixed=unique.length>1&&(t.match(formatRx)||[]).length>1;
+  if(mixed){
+    const paired=!minus&&!rank.test(t)&&!ordinal.test(t)&&pairedTerms(t,unique,eligible);
+    if(!paired)return {missing:true};
+    matches=paired;
   }
   const pos=ordinal.exec(t);
   if(pos){
@@ -141,16 +169,30 @@ function evidence(text,table){
   const supported=!!(unique.length||types.length||pos||rank.test(t));
   const ranking=t.match(/最新|最近修改|最早|最大|最小/g)||[];
   const clear=supported&&!residue&&!/或|或者|还是/.test(t)&&ranking.length<=1;
-  return {eligible,matches,clear,minus};
+  const named=unique.length>0&&!minus&&!pos&&!rank.test(t);
+  // "A and B" does not authorise two revisions of A or two copies of a file.
+  const alternatives=named&&/和|以及|还有|与|跟|、|，|,/.test(t);
+  const onePerTerm=alternatives&&matches.length===unique.length&&
+    unique.every(w=>matches.filter(r=>r.hits.some(h=>h.includes(w))).length===1)&&
+    matches.every(r=>unique.filter(w=>r.hits.some(h=>h.includes(w))).length===1);
+  const missing=alternatives&&unique.some(w=>!matches.some(r=>r.hits.some(h=>h.includes(w))))||
+    !minus&&/和|以及|还有|与|跟|、|，|,/.test(t)&&(t.match(formatRx)||[]).some(kind=>!matches.some(r=>formatExtensions(kind).includes('.'+r.ext)));
+  const ambiguous=named&&matches.length>1&&!onePerTerm&&!/所有|全都|全部|都发/.test(t);
+  return {eligible,matches,clear,minus,ambiguous,named,missing};
 }
 async function choose(action,extract){
   const {text,table}=action,local=evidence(text,table);
+  if(local.missing)return {numbers:[],missing:true};
   let result;
   try{result=await extract(text,{page:table})}
   catch(e){if(e?.name==='AbortError')throw e;return null}
   const fallback=result===null;
   if(fallback){
-    if(!local.clear)return null;
+    if(!local.clear){
+      if(!action.focus||local.minus||!local.named||!local.matches.length)return null;
+      const numbers=local.matches.map(r=>r.id);
+      return {numbers,send:false,label:'本页可能匹配',focus:true};
+    }
     result={ids:local.matches.map(x=>x.id)};
   }
   if(!result||Object.keys(result).join(',')!=='ids'||!Array.isArray(result.ids)||!result.ids.length||
@@ -159,10 +201,15 @@ async function choose(action,extract){
   const numbers=table.filter(r=>result.ids.includes(r.id)).map(r=>r.id);
   const same=local.matches.length===numbers.length&&local.matches.every(r=>numbers.includes(r.id));
   if(local.clear&&!same)return null;
+  // A loose description should not let the model silently discard another format.
+  if(action.focus&&local.named&&!same&&local.matches.length&&
+      numbers.every(n=>local.matches.some(r=>r.id===n)))
+    return {numbers:local.matches.map(r=>r.id),send:false,label:'本页可能匹配',focus:true};
   const tie=numbers.length>1&&(/那份|一份|那个|最新|最早|最小|最大/.test(text)||
     (!/所有|全都|都|全部|一起|和|以及|与|跟|、/.test(text)&&new Set(local.matches.map(r=>r.ext)).size>1));
-  const send=delivery.test(plain(text))&&!local.minus&&local.clear&&same&&!tie&&
+  const send=delivery.test(plain(text))&&!local.ambiguous&&!local.minus&&local.clear&&same&&!tie&&
     !/只看|只显示|看看|筛选|再说|先看|先列|先等|暂时|不要|不需要/.test(text);
-  return {numbers,send,zip:/打包|压缩/.test(text),label:fallback?'本机筛选':'DSH 筛选'};
+  const label=(fallback?'本机筛选':'DSH 筛选')+(local.ambiguous&&numbers.length>1&&new Set(local.matches.map(r=>r.ext)).size===1?' · 有多份匹配，请回编号':'');
+  return {numbers,send,zip:/打包|压缩/.test(text),label,focus:!!(local.named&&same&&!local.minus)};
 }
 module.exports={route,choose,counterpart,localMatches};

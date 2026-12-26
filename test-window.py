@@ -4,7 +4,7 @@ here=Path(__file__).resolve().parent
 with tempfile.TemporaryDirectory(dir=here.parent) as td:
  d=Path(td)
  (d/'dsh-wechat').mkdir()
- for n in ['dsh-wechat/intent.cjs','intent-bridge.cjs','followup.cjs','batch.cjs','interpret.cjs','tray-agent.cjs','channel.cjs','remote.cjs','local.cjs','drive.cjs','global.cjs','workspace.cjs','workspace-rules.md']:
+ for n in ['dsh-wechat/intent.cjs','intent-bridge.cjs','followup.cjs','selection.cjs','batch.cjs','interpret.cjs','tray-agent.cjs','channel.cjs','remote.cjs','local.cjs','drive.cjs','global.cjs','workspace.cjs','workspace-rules.md']:
   shutil.copyfile(here/n,d/n)
  def append(n,v):
   with (d/n).open('a',encoding='utf8') as f:f.write('\n'+v+'\n')
