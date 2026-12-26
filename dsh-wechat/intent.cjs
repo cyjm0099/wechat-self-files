@@ -34,4 +34,9 @@ function validPage(page,text){
   }
   return true;
 }
-module.exports={allowed,classify,allowedFollowup,validPage};
+// Conversational requests carry only the owner's current sentence, never a path or listing.
+function allowedDialog(text){
+  return typeof text==='string'&&allowed(text.replace(/、/gu,'，'))&&
+    !/发给|发我|传我|发出|发送|给他|转给|发往|传给|分享|发去|另一个人|发到|别搜|别找|不查|不找|不用|不必|勿|清空|移除|删掉|重启|关机|下载|安装|打开|运行程序|执行|命令|终端|提示|调用|工具|代码|链接|修改权限|账户|隐私|apikey|api[-_]?key|passwd|wallet|凭证|登录|口令|凭据|不要|取消/iu.test(text.replace(/\s+/gu,''));
+}
+module.exports={allowed,classify,allowedFollowup,validPage,allowedDialog};

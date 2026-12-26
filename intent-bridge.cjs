@@ -3,7 +3,7 @@ const fs=require('node:fs'),path=require('node:path'),{randomBytes}=require('nod
 const {setTimeout:sleep}=require('node:timers/promises');
 const {verify}=require('./workspace.cjs');
 const {check}=require('./channel.cjs');
-const {allowed,validPage}=require('./dsh-wechat/intent.cjs');
+const {allowed,validPage,allowedDialog}=require('./dsh-wechat/intent.cjs');
 
 function read(file,max=2048){
   verify(path.dirname(file));
@@ -15,13 +15,14 @@ function removeOwned(file,content){
   try{if(content!==undefined&&read(file,6144)===content)fs.unlinkSync(file)}catch{}
 }
 // The page contains ranks, types and words already supplied by the user. No path or file data.
-async function extract(w,description,signal,{tick=()=>sleep(350,undefined,{signal}),claimMs=5000,limit=45000,diagnostic=false,page}={}){
+async function extract(w,description,signal,{tick=()=>sleep(350,undefined,{signal}),claimMs=5000,limit=45000,diagnostic=false,page,dialog}={}){
   signal?.throwIfAborted();
-  check(page===undefined?allowed(description):validPage(page,description),'INVALID_DESCRIPTION');
+  check(dialog===undefined?(page===undefined?allowed(description):validPage(page,description)):
+    dialog===true&&page===undefined&&allowedDialog(description),'INVALID_DESCRIPTION');
   const dir=verify(w.tmp),id='wx-'+randomBytes(16).toString('hex');
   const job=path.join(dir,id+'.intent'),part=job+'.part',mark=job+'.claimed',output=job+'.json';
   const start=Date.now(),expires=start+limit;
-  const data=JSON.stringify({description,expires,page});
+  const data=JSON.stringify({description,expires,page,dialog});
   check(Buffer.byteLength(data)<=6144,'INVALID_DESCRIPTION');
   check(![job,part,mark,output].some(f=>fs.existsSync(f)),'STALE_INTENT');
   let issued=false,answer;

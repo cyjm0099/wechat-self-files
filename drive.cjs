@@ -66,7 +66,7 @@ function raw(query,roots,paths){
 function scan(query,roots){
   // ES is optional. Only a locally configured, absolute CLI path can be used.
   const es=process.env.WECHAT_SELF_ES;
-  if(process.env.WECHAT_SELF_SCOPE==='fixed'&&es&&!roots&&!query.exact&&path.isAbsolute(es)&&path.basename(es).toLowerCase()==='es.exe'){
+  if(process.env.WECHAT_SELF_SCOPE==='fixed'&&es&&!roots&&!query.exact&&query.mode!=='checklist'&&path.isAbsolute(es)&&path.basename(es).toLowerCase()==='es.exe'){
     try{
       const pattern=query.terms[0].replace(/[.*+?^$()|[\]\\]/g,'\\$&');
       const r=spawnSync(es,['-n','200','-regex',pattern],{windowsHide:true,timeout:8000,maxBuffer:500000,encoding:'utf8'});

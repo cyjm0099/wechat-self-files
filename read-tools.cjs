@@ -35,7 +35,7 @@ function invoke(call,rows=[],uptime=os.uptime){
   if(!call||call.action!=='readTool')throw Error('INVALID_READ_TOOL');
   const keys=Object.keys(call).sort().join(',');
   if(keys==='action,tool'){
-    if(call.tool==='help')return '我可以帮你找文件、打包和取件，也能查电脑运行时间和本页文件大小。\n试试「电脑还在线吗」「查找 月报」，看到列表后问「这些 PDF 一共多大」。';
+    if(call.tool==='help')return '我可以帮你核对材料、找文件、打包和取件，也能查电脑运行时间和本页文件大小。\n试试「核对 开题报告、任务书」「电脑还在线吗」「查找 月报」，看到列表后问「这些 PDF 一共多大」。';
     if(call.tool==='uptime'){
       let seconds;
       try{seconds=uptime()}catch{}

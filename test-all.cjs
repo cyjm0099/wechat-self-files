@@ -3,7 +3,7 @@ const {spawnSync}=require('node:child_process');
 const assert=require('node:assert/strict');
 const env={...process.env};
 for(const k of Object.keys(env))if(k.startsWith('WECHAT_SELF_')||k==='NODE_OPTIONS')delete env[k];
-const suite=['test','test-remote','test-dsh','test-global','test-tray','test-intent','test-batch','test-followup','test-scope'];
+const suite=['test','test-remote','test-dsh','test-global','test-tray','test-intent','test-batch','test-followup','test-dialogue','test-scope'];
 let checks=0;
 for(const test of suite){
   const result=spawnSync(process.execPath,[test+'.cjs'],{cwd:__dirname,env,windowsHide:true,encoding:'utf8',timeout:150000});
@@ -15,5 +15,5 @@ for(const test of suite){
   for(const [key,n] of Object.entries(row))if(key.endsWith('checks'))checks+=n;
   console.log(test,JSON.stringify(row));
 }
-assert.ok(checks>=1280);
+assert.ok(checks>=1503);
 console.log('PASS',checks,'checks and DSH integration mocks');

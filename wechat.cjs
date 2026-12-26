@@ -29,7 +29,7 @@ async function mcp(call,store){
     try{
       if(q.method==='initialize'){
         started=true;
-        reply.result={protocolVersion:'2025-06-18',capabilities:{tools:{}},serverInfo:{name:'wechat-self-file',version:'1.8.0-beta.5'}};
+        reply.result={protocolVersion:'2025-06-18',capabilities:{tools:{}},serverInfo:{name:'wechat-self-file',version:'1.8.0-beta.6'}};
       }else if(q.method==='ping')reply.result={};
       else if(!ready)reply.error={code:-32600,message:'Not initialized'};
       else if(q.method==='tools/list')reply.result={tools:tools(store.load()?.enabled===true)};
@@ -83,7 +83,7 @@ function protectionTest(f){
   try{return f(f(input),true).equals(input)}catch{return false}
 }
 async function menu(){
-  console.log('\n微信收件 1.8 Beta 5 · 仅本人 ClawBot 私聊\n');
+  console.log('\n微信收件 1.8 Beta 6 · 仅本人 ClawBot 私聊\n');
   console.log('1  首次绑定 / 重新绑定同一账号');
   console.log('2  查看绑定状态');
   console.log('3  启用发送（不会立即发文件）');
@@ -108,9 +108,9 @@ async function menu(){
 }
 async function main(args){
   const root=__dirname,out=path.join(root,'待发送'),privateDir=path.join(root,'private');
-  if(args[0]==='--check-launcher'){console.log('WeChatSelf 1.8.0-beta.5 offline');return}
+  if(args[0]==='--check-launcher'){console.log('WeChatSelf 1.8.0-beta.6 offline');return}
   if(args.includes('listen')){
-    console.log('微信取件 1.8 Beta 5 | 仅本人 ClawBot 私聊。关闭窗口停止监听。');
+    console.log('微信取件 1.8 Beta 6 | 仅本人 ClawBot 私聊。关闭窗口停止监听。');
     console.log('输入绑定时的密码后，可通过本人微信查找和取回配置范围内的文件，默认仅限工作区。');
   }
   if(!args.length){console.log('doctor | bind | refresh | enable | disable | status [ID] | preview NAME | send NAME ID SHA256 | mcp');return}

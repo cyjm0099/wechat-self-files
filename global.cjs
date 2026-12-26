@@ -10,6 +10,7 @@ const batch=require('./batch.cjs');
 const follow=require('./followup.cjs');
 const choice=require('./selection.cjs');
 const tools=require('./read-tools.cjs');
+const dialogue=require('./dialogue.cjs');
 const scopeLabel=()=>(process.env.WECHAT_SELF_SCOPE==='fixed'?'本机固定盘和工作区':'仅工作区');
 const DAY=86400000,MAX=8640000000000000;
 function dateFilter(input,now){
@@ -75,8 +76,15 @@ function parse(text,now=Date.now()){
 function size(n){return n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KB':(n/1048576).toFixed(1)+' MB'}
 function date(t){return new Date(t+28800000).toISOString().slice(0,16).replace('T',' ')}
 function createSearch(engine=drive,clock=Date.now,extract=async()=>null){
-  let pending=null,recent=null,serial=0,timer;
-  function clear(){clearTimeout(timer);pending=null;recent=null}
+  let pending=null,recent=null,conversation=null,serial=0,timer;
+  function clear(){clearTimeout(timer);pending=null;recent=null;conversation=null}
+  function waiting(s){
+    return conversation&&conversation.pin===s.pin&&clock()<conversation.expires?conversation:null;
+  }
+  function waitFor(state){
+    clear();conversation=state;
+    timer=setTimeout(clear,Math.max(1,state.expires-clock()));timer.unref();
+  }
   function arm(state){
     clear();pending=state;
     timer=setTimeout(clear,Math.max(1,state.expires-clock()));timer.unref();
@@ -96,6 +104,10 @@ function createSearch(engine=drive,clock=Date.now,extract=async()=>null){
     const active=valid(s)&&pending.choices&&!pending.folders?pending:null;
     const read=tools.parseQuestion(text,!!active?.summaryAt);
     if(read)return read;
+    const dialog=dialogue.route(text,waiting(s));
+    if(dialog)return dialog;
+    if(waiting(s)&&/^(?:发送 |全局发送 |DSH 发送 )/.test(text))return {action:'dialogBlocked'};
+    if(waiting(s)&&/^(?:详情|下一页|上一页|确认|清单|都发我|全部发我|发我|[0-9])/.test(text))return null;
     const action=parse(text,clock());
     if(active||canRecall(s)){
       if(!active&&action?.action==='cancel')return action;
@@ -178,6 +190,58 @@ function createSearch(engine=drive,clock=Date.now,extract=async()=>null){
   }
   async function handle(action,s,created,reply){
     let prior=valid(s)?pending:null;
+    if(action.action==='dialogBlocked'){
+      await reply('还在核对材料或等待关键词。请先回「取消」结束对话。未发送附件。');
+      return {phase:'SEARCH_HINT'};
+    }
+    if(action.action==='dialog'){
+      const state=waiting(s),started=clock();
+      if((state&&created<state.opened)||(!state&&['review','answer'].includes(action.step)))return {phase:'SELECTION_EXPIRED'};
+      if(prior?.plan){
+        await reply('文件夹清单正在等待确认。先回「取消」可结束本次打包。');return {phase:'AWAIT_CONFIRM'};
+      }
+      if(action.step==='review'){
+        const items=state.items.filter(f=>!action.term||f.name.toLowerCase().includes(action.term.toLowerCase()));
+        if(!items.length){await reply('本次核对没有匹配这一项。');return {phase:'NO_MATCH'}}
+        const seen=new Set(),duplicates=new Set();
+        for(const item of items){
+          const name=item.name.toLowerCase();if(seen.has(name))duplicates.add(name);seen.add(name);
+        }
+        clear();
+        return page({items,total:items.length,duplicates,pin:s.pin,offset:0,partial:state.partial,label:'材料候选'},reply);
+      }
+      const answering=action.step==='answer';
+      const reading=['visibleFiles','uptime','help'].includes(action.topic);
+      if(!reading&&!answering)clear();
+      const plan=await dialogue.plan(action,state,started,dateFilter,extract);
+      const stale=()=>clock()-created>=180000||answering&&waiting(s)!==state;
+      if(stale()||reading&&prior&&(!valid(s)||prior!==pending))return {phase:'SELECTION_EXPIRED'};
+      if(plan.kind==='read')return handle(plan.call,s,created,reply);
+      if(plan.kind==='unavailable'){
+        await reply(answering?'没识别出有效关键词。请直接回关键词或「取消」。':'条件还不够明确。请发「查找 关键词」或「核对 开题报告、任务书」。未发送附件。');
+        return {phase:'SEARCH_HINT'};
+      }
+      if(plan.kind==='clarify'){
+        const opened=clock();
+        await reply(dialogue.question(plan));
+        waitFor({need:plan.need,scope:plan.scope,pin:s.pin,opened,expires:opened+180000});
+        return {phase:'CLARIFY'};
+      }
+      if(plan.kind==='checklist'){
+        let result;
+        try{result=engine.scan(plan.query)}
+        catch{await reply('核对未完成。请检查查找范围或稍后重试。');return {phase:'SCAN_FAILED'}}
+        if(stale())return {phase:'SELECTION_EXPIRED'};
+        const opened=clock();
+        await reply(dialogue.report(plan,result));
+        clear();
+        if(result.items.length)waitFor({need:'review',terms:plan.terms,items:result.items,
+          partial:result.partial||result.items.length<result.total,pin:s.pin,opened,expires:opened+180000});
+        return {phase:'CHECKLIST'};
+      }
+      if(plan.kind!=='lookup'||plan.query.exact!=='')return {phase:'SEARCH_HINT'};
+      action={action:'search',query:plan.query,label:['按文件名查找',plan.terms.join(' + '),dialogue.scopeName(plan.scope)].filter(Boolean).join(' · ')};
+    }
     if(action.action==='readTool'){
       const page=action.tool==='visibleFiles'&&prior?.choices&&!prior.folders?prior:null;
       if(page&&created<Math.max(page.opened,page.summaryAt||0))return {phase:'SELECTION_EXPIRED'};
@@ -189,12 +253,12 @@ function createSearch(engine=drive,clock=Date.now,extract=async()=>null){
       return {phase:'INFO'};
     }
     if(action.action==='info'){
-      const state=prior||(canRecall(s)?recent:null);
+      const state=prior||waiting(s)||(canRecall(s)?recent:null);
       const ttl=state?Math.max(0,Math.ceil((state.expires-clock())/1000)):0;
-      const note=prior?.plan?'文件夹清单待确认':prior?.choices?'本页 '+prior.choices.size+' 项':state?'刚才的取件记录有效':'暂无有效列表';
+      const note=waiting(s)?(waiting(s).need==='review'?'材料核对结果可查看':'等待补充关键词'):prior?.plan?'文件夹清单待确认':prior?.choices?'本页 '+prior.choices.size+' 项':state?'刚才的取件记录有效':'暂无有效列表';
       await reply(action.help?
-        '电脑在线吗 · 这几份一共多大\n查找 月报 · 详情 2 · 上一页 · 下一页\n只看 PDF · 最新两份发我 · 恢复本页 · 看看剩下的 · 取消\n回编号或「都发我」会直接取件。文件夹打包需确认。':
-        '微信取件 1.8 Beta 5 · 监听中\n查找范围 · '+scopeLabel()+'\n'+note+(ttl?'，剩约 '+ttl+' 秒':''));
+        '核对 开题报告、任务书 · 电脑在线吗 · 这几份一共多大\n查找 月报 · 详情 2 · 上一页 · 下一页\n只看 PDF · 最新两份发我 · 恢复本页 · 看看剩下的 · 取消\n回编号或「都发我」会直接取件。文件夹打包需确认。':
+        '微信取件 1.8 Beta 6 · 监听中\n查找范围 · '+scopeLabel()+'\n'+note+(ttl?'，剩约 '+ttl+' 秒':''));
       return {phase:'INFO'};
     }
     if(action.action==='selectionHint'){

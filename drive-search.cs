@@ -54,7 +54,9 @@ public sealed class DriveLookup {
     string n=file.Name;
     if(n.Length>150||!Format.IsMatch(n)|| (exact.Length>0&&!Same(n,exact)))return;
     if(extensions!=null&&extensions.Length>0&&!Array.Exists(extensions,x=>Same(x,Path.GetExtension(n))))return;
-    foreach(string term in terms)if(n.IndexOf(term,StringComparison.OrdinalIgnoreCase)<0)return;
+    if(mode=="checklist"){
+      if(!Array.Exists(terms,x=>n.IndexOf(x,StringComparison.OrdinalIgnoreCase)>=0))return;
+    }else foreach(string term in terms)if(n.IndexOf(term,StringComparison.OrdinalIgnoreCase)<0)return;
     if(!Permit(file)||(external&&!Ancestry(file))||!file.Exists||file.Length<1||file.Length>52428800)return;
     long m=(file.LastWriteTimeUtc.Ticks-621355968000000000L)/10000L;
     if(m<from||m>=to)return;
