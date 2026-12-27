@@ -3,7 +3,7 @@ import os, pathlib, subprocess, tempfile, shutil, re
 root=pathlib.Path(__file__).resolve().parent
 with tempfile.TemporaryDirectory(dir=root.parent,prefix='offline-onboard-') as tmp:
     d=pathlib.Path(tmp)/'应用';d.mkdir()
-    for n in ['dsh-wechat/intent.cjs','intent-bridge.cjs','followup.cjs','selection.cjs','read-tools.cjs','dialogue.cjs','batch.cjs','interpret.cjs','tray-agent.cjs','channel.cjs','remote.cjs','local.cjs','drive.cjs','global.cjs','workspace.cjs','scope.cjs','workspace-rules.md','drive-search.cs','onboard.cjs']:
+    for n in ['dsh-wechat/intent.cjs','intent-bridge.cjs','followup.cjs','selection.cjs','refine.cjs','read-tools.cjs','dialogue.cjs','batch.cjs','interpret.cjs','tray-agent.cjs','channel.cjs','remote.cjs','local.cjs','drive.cjs','global.cjs','workspace.cjs','scope.cjs','workspace-rules.md','drive-search.cs','onboard.cjs']:
         (d/n).parent.mkdir(exist_ok=True)
         shutil.copyfile(root/n,d/n)
     base=pathlib.Path(tmp)/'工作区';base.mkdir()

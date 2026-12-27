@@ -11,7 +11,7 @@ using System.Runtime.InteropServices;
 using System.Reflection;
 
 [assembly:AssemblyTitle("微信取件")]
-[assembly:AssemblyVersion("1.9.0.1")]
+[assembly:AssemblyVersion("1.9.0.2")]
 namespace SelfFile {
 static class Paths {
   internal static readonly string Root=Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory);
@@ -147,7 +147,7 @@ class Window : Form {
   internal Window(EventWaitHandle evt,bool autoLogin,bool test){
     activate=evt;automatic=autoLogin;
     AutoScaleDimensions=new SizeF(96,96);AutoScaleMode=AutoScaleMode.Dpi;
-    Text="微信取件 1.9 Beta 1";Icon=good;StartPosition=FormStartPosition.CenterScreen;
+    Text="微信取件 1.9 Beta 2";Icon=good;StartPosition=FormStartPosition.CenterScreen;
     FormBorderStyle=FormBorderStyle.FixedDialog;MaximizeBox=false;BackColor=Color.White;
     ClientSize=new Size(516,548);
     LabelAt(tag,"仅本人微信  /  ClawBot",30,17,448,26,10,green,true);

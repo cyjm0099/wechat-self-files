@@ -48,7 +48,7 @@ sealed class SetupWindow : Form {
       Text="微信个人工作助手  ·  连接与授权";StartPosition=FormStartPosition.CenterScreen;
       FormBorderStyle=FormBorderStyle.FixedDialog;MaximizeBox=false;BackColor=Color.White;
       AutoScaleMode=AutoScaleMode.None;ClientSize=new Size(628,600);
-      var header=TextAt(this,"微信个人工作助手     /     Windows    •    1.9 Beta 1",34,17,560,30,10,true);
+      var header=TextAt(this,"微信个人工作助手     /     Windows    •    1.9 Beta 2",34,17,560,30,10,true);
       header.ForeColor=teal;
       top.SetBounds(34,52,567,49);top.TextAlign=ContentAlignment.MiddleLeft;top.Font=Face(18,true);top.ForeColor=dark;Controls.Add(top);
       page.SetBounds(32,108,564,339);Controls.Add(page);

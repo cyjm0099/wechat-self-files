@@ -18,7 +18,7 @@ def build(node,notice,target,personal=False,verify=False):
         temp=Path(td);app=temp/'微信取件.exe';payload=temp/'payload.zip'
         run([compiler,*flags,'/target:winexe','/out:'+str(app),root/'Tray.cs',root/'SetupWindow.cs'])
         files=['wechat.cjs','scope.cjs','onboard.cjs','channel.cjs','local.cjs','tray-agent.cjs','batch.cjs','drive.cjs','drive-search.cs',
-               'global.cjs','workspace.cjs','workspace-rules.md','read-tools.cjs','intent-bridge.cjs','dialogue.cjs','selection.cjs','followup.cjs',
+               'global.cjs','workspace.cjs','workspace-rules.md','read-tools.cjs','intent-bridge.cjs','dialogue.cjs','selection.cjs','refine.cjs','followup.cjs',
                'remote.cjs','interpret.cjs','dsh-check.cjs','使用说明.md','微信取件说明.md','LICENSE','start.cmd','setup.cmd','微信取件.cmd','dsh-check.cmd']
         files+=['dsh-wechat/'+file for file in ['index.js','intent.cjs','cordis.patch.yml','package.json','locale/zh.json','locale/en.json','README.md','icon.svg']]
         vendor=['package.json','LICENSE','README.md','lib/main.js']+['vendor/QRCode/'+name+'.js' for name in

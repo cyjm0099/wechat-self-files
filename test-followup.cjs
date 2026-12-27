@@ -80,9 +80,9 @@ async function main(){
   await run('不要电气工程师那份','FILTERED');
   ok(ids().join(',')==='1,2,4,6'&&reply.includes('DSH 筛选')&&!sent.length);
   ok(requests.at(-1)[2].hits.includes('电气工程师'));
-  answer={ids:[1,4]};
+  const beforeFormat=prompts;
   await run('只看 PDF','FILTERED');
-  ok(ids().join(',')==='1,4'&&requests.at(-1).length===4);
+  ok(ids().join(',')==='1,4'&&prompts===beforeFormat);
   await run('恢复本页','FILTERED');ok(ids().join(',')==='1,2,3,4,5,6');
   await run('详情 4','DETAILS');ok(reply.includes(docs[3].file));
   for(const bad of [{ids:[7]},{ids:[1,1]},{ids:[1],to:'other'},{ids:['1']},{ids:[2,5]},{ids:[3]}, {ids:[]},{path:'X'}, {ids:[1],action:'send'}]){
@@ -119,7 +119,7 @@ async function main(){
   await run(delayed,'SELECTION_EXPIRED');
   ok(sent.length===6);
   nums=await lookup();answer={ids:[nums[0]]};deadline=true;
-  await run('只发最新的PDF','SELECTION_EXPIRED');
+  await run('只发大模型的PDF','SELECTION_EXPIRED');
   ok(sent.length===6&&fs.readdirSync(w.tmp).length===0);deadline=false;now-=180001;
   search.clear();
   const before=scans,called=prompts;
@@ -156,7 +156,7 @@ async function main(){
   await run(msg('取件状态',{group_id:'g'}),'IGNORED');
   await run(msg('取件帮助',{from_user_id:'unknown'}),'IGNORED');
   await run('取件状态','INFO');
-  ok(reply.includes('1.9 Beta 1')&&reply.includes('暂无有效列表')&&!reply.includes(base)&&!reply.includes(account.owner));
+  ok(reply.includes('1.9 Beta 2')&&reply.includes('暂无有效列表')&&!reply.includes(base)&&!reply.includes(account.owner));
   await run('取件帮助','INFO');ok(reply.includes('直接')&&scans===beforeUi);
   await run('查找 月报','LISTED');const oldPage=ids();
   await run('上一页','PAGE_BOUNDARY');

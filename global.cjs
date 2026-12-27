@@ -9,6 +9,7 @@ const {snapshot}=require('./local.cjs');
 const batch=require('./batch.cjs');
 const follow=require('./followup.cjs');
 const choice=require('./selection.cjs');
+const refine=require('./refine.cjs');
 const tools=require('./read-tools.cjs');
 const dialogue=require('./dialogue.cjs');
 const scopeLabel=()=>require('./scope.cjs').label();
@@ -104,6 +105,8 @@ function createSearch(engine=drive,clock=Date.now,extract=async()=>null,progress
     const active=valid(s)&&pending.choices&&!pending.folders?pending:null;
     const read=tools.parseQuestion(text,!!active?.summaryAt);
     if(read)return read;
+    const specific=refine.refine(text,active);
+    if(specific)return specific;
     const dialog=dialogue.route(text,waiting(s));
     if(dialog)return dialog;
     if(waiting(s)&&/^(?:发送 |全局发送 |DSH 发送 )/.test(text))return {action:'dialogBlocked'};
@@ -133,10 +136,8 @@ function createSearch(engine=drive,clock=Date.now,extract=async()=>null,progress
     // Keep both ends so versions and extensions remain visible.
     const chars=Array.from(name);
     if(chars.length>36)name=chars.slice(0,19).join('')+'…'+chars.slice(-15).join('');
-    if(state.duplicates.has(f.name.toLowerCase())){
-      const folder=Array.from(path.basename(f.dir)||path.parse(f.file).root);
-      name+=' ['+(folder.length>12?'…':'')+folder.slice(-12).join('')+']';
-    }
+    const source=refine.origin(f,state.items);
+    if(source)name+=' ['+source+'] · '+date(f.time);
     return name;
   }
   async function page(state,reply){
@@ -166,26 +167,38 @@ function createSearch(engine=drive,clock=Date.now,extract=async()=>null,progress
     state.formatQuestion=!state.folders&&choice.pair(choices);
     state.groups=null;state.summaryAt=null;
     if(state.formatQuestion)text+='\n这份材料要 PDF 还是 Word？回格式直接取件。';
-    state.choices=state.fullPage=choices;state.opened=clock();
+    if(!state.folders&&[...choices.values()].some(f=>refine.origin(f,state.items)))
+      text+='\n同名文件可问「有什么区别」，时间为北京时间。';
+    state.choices=state.fullPage=choices;state.opened=clock();state.filters=[];
     await reply(text);
     state.expires=clock()+180000;arm(state);
     return {phase:'LISTED'};
   }
-  async function showSubset(state,choices,label,reply,groups=null){
+  function historyFor(state,choices,mode='push'){
+    // A filter changes the visible view, never the files or the original deadline.
+    let filters=state.filters||[];
+    if(mode==='reset')filters=[];
+    if(mode==='undo')filters=filters.slice(0,-1);
+    if(mode==='push'&&state.choices&&[...state.choices.keys()].join()!==[...choices.keys()].join())
+      filters=[...filters.slice(-5),{choices:state.choices,groups:state.groups}];
+    return filters;
+  }
+  async function showSubset(state,choices,label,reply,groups=null,mode='push'){
     const remaining=Math.ceil((state.expires-clock())/1000);
     if(remaining<=0)return {phase:'SELECTION_EXPIRED'};
     let text=label+' · '+choices.size+' 份';
     for(const [n,f] of choices)text+='\n'+n+'. '+shortName(f,state)+' · '+size(f.size);
-    const formatQuestion=choice.pair(choices);
+    const formatQuestion=choice.pair(choices),filters=historyFor(state,choices,mode);
     text+=formatQuestion?'\n\n要 PDF 还是 Word？回格式或「能编辑的那个」直接取件。':'\n\n回列表编号取件 · 详情';
     if(choices.size>1)text+=' · 都发我';
+    if(filters.length)text+=' · 上一步';
     if(state.fullPage.size>choices.size)text+=' · 恢复本页';
     if(state.history?.length)text+=' · 上一页';
     if(state.offset<state.items.length)text+=' · 下一页';
     text+=' · 取消\n原列表还剩约 '+remaining+' 秒。';
     const opened=clock();
     await reply(text);
-    if(clock()<state.expires)arm({...state,choices,opened,formatQuestion,summaryAt:null,groups:formatQuestion?groups:null});
+    if(clock()<state.expires)arm({...state,choices,filters,opened,formatQuestion,summaryAt:null,groups:formatQuestion?groups:null});
     return {phase:'FILTERED'};
   }
   async function handle(action,s,created,reply){
@@ -203,12 +216,8 @@ function createSearch(engine=drive,clock=Date.now,extract=async()=>null,progress
       if(action.step==='review'){
         const items=state.items.filter(f=>!action.term||f.name.toLowerCase().includes(action.term.toLowerCase()));
         if(!items.length){await reply('本次核对没有匹配这一项。');return {phase:'NO_MATCH'}}
-        const seen=new Set(),duplicates=new Set();
-        for(const item of items){
-          const name=item.name.toLowerCase();if(seen.has(name))duplicates.add(name);seen.add(name);
-        }
         clear();
-        return page({items,total:items.length,duplicates,pin:s.pin,offset:0,partial:state.partial,label:'材料候选'},reply);
+        return page({items,total:items.length,pin:s.pin,offset:0,partial:state.partial,label:'材料候选'},reply);
       }
       const answering=action.step==='answer';
       const reading=['visibleFiles','uptime','help'].includes(action.topic);
@@ -257,9 +266,28 @@ function createSearch(engine=drive,clock=Date.now,extract=async()=>null,progress
       const ttl=state?Math.max(0,Math.ceil((state.expires-clock())/1000)):0;
       const note=waiting(s)?(waiting(s).need==='review'?'材料核对结果可查看':'等待补充关键词'):prior?.plan?'文件夹清单待确认':prior?.choices?'本页 '+prior.choices.size+' 项':state?'刚才的取件记录有效':'暂无有效列表';
       await reply(action.help?
-        '核对 开题报告、任务书 · 电脑在线吗 · 这几份一共多大\n查找 月报 · 详情 2 · 上一页 · 下一页\n只看 PDF · 最新两份发我 · 恢复本页 · 看看剩下的 · 取消\n回编号或「都发我」会直接取件。文件夹打包需确认。':
-        '微信取件 1.9 Beta 1 · 监听中\n查找范围 · '+scopeLabel()+'\n'+note+(ttl?'，剩约 '+ttl+' 秒':''));
+        '核对 开题报告、任务书 · 电脑在线吗 · 这几份一共多大\n查找 月报 · 详情 2 · 上一页 · 下一页\n只看 PDF · 只看桌面的 · 只看第 2 版 · 对比 1 和 2\n最新两份发我 · 上一步 · 恢复本页 · 看看剩下的 · 取消\n回编号或「都发我」会直接取件。文件夹打包需确认。':
+        '微信取件 1.9 Beta 2 · 监听中\n查找范围 · '+scopeLabel()+'\n'+note+(ttl?'，剩约 '+ttl+' 秒':''));
       return {phase:'INFO'};
+    }
+    if(['compare','refineMiss','undoFilter'].includes(action.action)){
+      if(!prior?.choices||prior.folders||created<prior.opened)return {phase:'SELECTION_EXPIRED'};
+      if(action.action==='compare'){
+        const choices=new Map([...prior.choices].filter(([n])=>!action.numbers||action.numbers.includes(n)));
+        if(!choices.size||action.numbers&&choices.size!==action.numbers.length)return {phase:'SELECTION_EXPIRED'};
+        const filters=historyFor(prior,choices),opened=clock();
+        const note=choices.size<prior.choices.size?'\n仅保留以上 '+choices.size+' 份。回「上一步」可恢复。':'';
+        await reply(refine.comparison(action,choices,date,size)+note);
+        if(valid(s)&&pending===prior)arm({...prior,choices,filters,opened,formatQuestion:false,groups:null,summaryAt:null});
+        return {phase:'INFO'};
+      }
+      if(action.action==='refineMiss'){
+        await reply('当前列表没有明确匹配项，未发送。可回「上一步」或「恢复本页」。');
+        return {phase:'PAGE_NO_MATCH'};
+      }
+      const last=prior.filters?.at(-1);
+      if(!last){await reply('当前页没有可撤销的筛选，列表不变。');return {phase:'INFO'}}
+      return showSubset(prior,last.choices,'已撤销上一步筛选',reply,last.groups,'undo');
     }
     if(action.action==='selectionHint'){
       if(!prior?.choices||prior.folders||created<prior.opened)return {phase:'SELECTION_EXPIRED'};
@@ -273,7 +301,7 @@ function createSearch(engine=drive,clock=Date.now,extract=async()=>null,progress
         return {phase:'PAGE_NO_MATCH'};
       }
       const choices=new Map(items.map(item=>[++serial,item]));
-      prior={pin:recent.pin,choices,fullPage:choices,expires:recent.expires,opened:recent.opened,items,offset:items.length,duplicates:new Set()};
+      prior={pin:recent.pin,choices,fullPage:choices,expires:recent.expires,opened:recent.opened,items,offset:items.length};
       if(!action.send)return showSubset(prior,choices,'另外的方向',reply);
       action={action:'multiple',numbers:[...choices.keys()],zip:false,contextual:true};
     }
@@ -307,8 +335,7 @@ function createSearch(engine=drive,clock=Date.now,extract=async()=>null,progress
       if(action.preview){
         const items=[...recent.remaining.values()];
         const selected=new Map(items.map(item=>[++serial,item]));
-        const duplicates=new Set(items.filter((x,i)=>items.some((y,j)=>i!==j&&x.name.toLowerCase()===y.name.toLowerCase())).map(x=>x.name.toLowerCase()));
-        const state={remainingView:true,pin:s.pin,expires:recent.expires,fullPage:selected,items,offset:items.length,duplicates};
+        const state={remainingView:true,pin:s.pin,expires:recent.expires,fullPage:selected,items,offset:items.length};
         return showSubset(state,selected,'剩余文件 · 请用新编号',reply);
       }
       prior={pin:s.pin,choices:recent.remaining,opened:recent.opened,expires:recent.expires};
@@ -333,12 +360,12 @@ function createSearch(engine=drive,clock=Date.now,extract=async()=>null,progress
       }
       const candidate=recent.page.get(ids[0]);
       const selected=new Map([[++serial,candidate]]);
-      const state={pin:s.pin,expires:recent.expires,fullPage:selected,items:[candidate],offset:1,duplicates:new Set()};
+      const state={pin:s.pin,expires:recent.expires,fullPage:selected,items:[candidate],offset:1};
       return showSubset(state,selected,'刚才文件的同名版本',reply);
     }
     if(action.action==='resetPage'||action.action==='followup'){
       if(!prior?.choices||prior.folders||created<prior.opened)return {phase:'SELECTION_EXPIRED'};
-      if(action.action==='resetPage')return showSubset(prior,prior.fullPage,'已恢复本页',reply);
+      if(action.action==='resetPage')return showSubset(prior,prior.fullPage,'已恢复本页',reply,null,'reset');
       const result=await follow.choose(action,extract);
       if(prior!==pending||!valid(s)){
         await reply('原列表已过期，请重新查找。未发送。');
@@ -373,7 +400,7 @@ function createSearch(engine=drive,clock=Date.now,extract=async()=>null,progress
         progress('STEP '+(prior.plan.selection.zip?'PACK':'CHECK'));
         const files=batch.finish(prior.plan,engine,snapshotGlobal);
         check(clock()<prior.expires,'SELECTION_EXPIRED');
-        return {files};
+        return {files,validUntil:()=>clock()<prior.expires};
       }catch(e){await reply(batch.error(e));return {phase:'BATCH_STOPPED'}}
     }
     if(prior?.plan&&['pick','details','more','back','multiple'].includes(action.action)){
@@ -407,7 +434,7 @@ function createSearch(engine=drive,clock=Date.now,extract=async()=>null,progress
         try{
           const files=batch.selectedFiles(selection,engine,snapshotGlobal);
           check(clock()<prior.expires,'SELECTION_EXPIRED');
-          const response={files};
+          const response={files,validUntil:()=>clock()<prior.expires};
           if((action.format||action.contextual)&&!action.zip)response.formatNumbers=numbers;
           if(!action.zip)response.accepted=()=>remember(prior,numbers);
           return response;
@@ -444,6 +471,13 @@ function createSearch(engine=drive,clock=Date.now,extract=async()=>null,progress
       if(!back)history.push(prior.start);
       clear();
       return page({...prior,offset,history},reply);
+    }
+    if(action.action==='pick'&&prior?.choices){
+      if(created<prior.opened)return {phase:'SELECTION_EXPIRED'};
+      if(!prior.choices.has(action.number)){
+        await reply('编号与当前列表不符，未发送。请回复本页显示的编号。');
+        return {phase:'INVALID_NUMBER'};
+      }
     }
     clear();
     if(action.action==='batchHelp'){
@@ -512,12 +546,7 @@ function createSearch(engine=drive,clock=Date.now,extract=async()=>null,progress
         catch{await reply('文件已变更或不可用，未发送。请重新查找。');return {phase:'FILE_CHANGED'}}
       }
       // Retain the original objects for numbered picks. Only presentation order changes.
-      const items=[...result.items],duplicates=new Set(),seen=new Set();
-      for(const f of items){
-        const name=f.name.toLowerCase();
-        if(seen.has(name))duplicates.add(name);
-        seen.add(name);
-      }
+      const items=[...result.items];
       let prefix='';
       if(action.query.terms.length===1&&/^(个人)?简历$/.test(action.query.terms[0])){
         const rank=f=>/交接|维护|说明|模板|指南/.test(f.name)?2:/\.(pdf|docx)$/i.test(f.name)?0:1;
@@ -525,13 +554,11 @@ function createSearch(engine=drive,clock=Date.now,extract=async()=>null,progress
         const prefixes=items.filter(f=>rank(f)===0).map(f=>/^(.{0,12}简历[-_—－])(?=.+\.(pdf|docx)$)/i.exec(f.name)?.[1]);
         if(prefixes.length>1&&prefixes[0]&&prefixes.every(p=>p===prefixes[0]))prefix=prefixes[0];
       }
-      return page({...result,items,duplicates,prefix,label:action.label,pin:s.pin,offset:0},reply);
+      return page({...result,items,prefix,label:action.label,pin:s.pin,offset:0},reply);
     }
     check(prior&&created>=prior.opened,'SELECTION_EXPIRED');
     const candidate=prior.choices.get(action.number);
-    if(!candidate){
-      await reply('编号与当前列表不符，未发送。请重新查找。');return {phase:'INVALID_NUMBER'};
-    }
+    check(candidate,'INVALID_NUMBER');
     try{
       const target=engine.recheck(candidate);
       check(target.key===candidate.key&&target.file===candidate.file,'FILE_CHANGED');

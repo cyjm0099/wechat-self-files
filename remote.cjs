@@ -63,6 +63,10 @@ async function processOne(w,store,channel,s,m,since,resolve=lookup,search=null){
     accepted=response.accepted;validUntil=response.validUntil;
     if(response.files){
       const fresh=checkNow(),updated={...fresh,context:m.context_token};
+      if(validUntil&&!validUntil()){
+        await channel.reply(updated,'原列表已过期，请重新查找。未发送。');
+        return 'SELECTION_EXPIRED';
+      }
       const skipped=[];
       const files=response.files.filter((file,i)=>{
         if(!response.formatNumbers||!store.accepted(file.sha256))return true;
@@ -89,6 +93,7 @@ async function processOne(w,store,channel,s,m,since,resolve=lookup,search=null){
       for(let i=0;i<entries.length;i++){
         try{
           check(Date.now()-Number(m.create_time_ms)<=180000,'COMMAND_EXPIRED');
+          if(validUntil)check(validUntil(),'SELECTION_EXPIRED');
           await transferReserved(store,channel,updated,files[i],entries[i].id);
         }catch(e){
           for(const entry of entries.slice(i))if(store.get(entry.id).phase==='RESERVED')store.mark(entry.id,'BEFORE_UPLOAD_STOP');
@@ -96,7 +101,8 @@ async function processOne(w,store,channel,s,m,since,resolve=lookup,search=null){
           if(['BINDING_CHANGED','SESSION_EXPIRED','NOT_ENABLED'].includes(e.safe))throw e;
           const active=current(store,updated);
           if(JSON.stringify(active)===JSON.stringify(updated)){
-            await channel.reply(updated,skippedNote+'本批共 '+entries.length+' 份，前 '+i+' 份已受理。第 '+(i+1)+' 份未确认，已停止，未自动重试。请核对手机。');
+            const note=e.safe==='SELECTION_EXPIRED'?'原列表已过期，剩余文件未发送，请重新查找。':'第 '+(i+1)+' 份未确认，已停止，未自动重试。请核对手机。';
+            await channel.reply(updated,skippedNote+'本批共 '+entries.length+' 份，前 '+i+' 份已受理。'+note);
           }
           return phase==='UNKNOWN'||phase==='UPLOAD_UNCERTAIN'?phase:'BATCH_STOPPED';
         }

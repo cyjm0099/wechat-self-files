@@ -11,7 +11,7 @@ using System.Diagnostics;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 [assembly:AssemblyTitle("微信个人工作助手安装向导")]
-[assembly:AssemblyVersion("1.9.0.1")]
+[assembly:AssemblyVersion("1.9.0.2")]
 class Install : Form {
 #if PERSONAL
   const bool PrivateEdition=true;
@@ -141,7 +141,7 @@ class Install : Form {
   public Install(){
     Text="微信个人工作助手 · 安装与升级";StartPosition=FormStartPosition.CenterScreen;Font=new Font("Microsoft YaHei UI",10);
     FormBorderStyle=FormBorderStyle.FixedDialog;MaximizeBox=false;ClientSize=new Size(598,455);BackColor=Color.White;
-    LabelAt("1.9 Beta 1     /     "+Edition,23,10,true).ForeColor=teal;
+    LabelAt("1.9 Beta 2     /     "+Edition,23,10,true).ForeColor=teal;
     LabelAt("微信个人工作助手",61,20,true);
     LabelAt("首次安装请选空目录。升级请先退出旧程序，再选原目录。",130,10,false);
     dir.SetBounds(35,184,405,38);Controls.Add(dir);dir.Text=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs",FolderName);

@@ -1,5 +1,6 @@
 'use strict';
 const path=require('node:path');
+const {isFinal,suspicious}=require('./refine.cjs');
 const {allowedFollowup}=require('./dsh-wechat/intent.cjs');
 const {formatExtensions}=require('./interpret.cjs');
 const formatRx=/(?<![a-z])(?:pdf|docx|word|xlsx|excel|pptx?|csv|md|txt|png|jpe?g|webp|zip)(?![a-z])/ig;
@@ -54,7 +55,7 @@ function localPage(text){
   if(pos)return pos;
   if(/^(?:请|麻烦)?(?:把|将)?(?:本页|这页)?(?:剩下的|其余的|剩余的|其他的)(?:文件)?(?:也|都|也都|全部)?(?:发我|发给我|发送给我|传给我)(?:吧|一下)?$/.test(body))
     return {action:'remaining'};
-  const m=/^(?:请|麻烦)?(?:帮我)?(只看|只要|要|只发|仅发|把|将|发我|发给我)?(?:本页|这页|其中)?(今天|昨天|前天|最终版|定稿版?|正式版)(?:修改过|修改|改过|改|更新过|更新)?的?(?:那份|那一份|那个|文件|文档)?(?:[,，]?不要(?:草稿|初稿|草稿版))?(发我|发给我|发送给我|传给我)?$/.exec(body);
+  const m=/^(?:请|麻烦)?(?:帮我)?(只看|只要|要|只发|仅发|把|将|发我|发给我)?(?:本页|这页|其中)?(今天|昨天|前天|最终版|终稿|定稿版?|正式版)(?:修改过|修改|改过|改|更新过|更新)?的?(?:那份|那一份|那个|文件|文档)?(?:[,，]?不要(?:草稿|初稿|草稿版))?(发我|发给我|发送给我|传给我)?$/.exec(body);
   if(!m||(!m[1]&&!m[3])||(/版|定稿/.test(m[2])&&/改|更新/.test(body)))return null;
   const send=(!!m[3]||/发/.test(m[1]||''))&&m[1]!=='只看'&&!body.includes('不要');
   return {action:'pageRule',key:m[2],clean:body.includes('不要'),send};
@@ -63,10 +64,8 @@ function localMatches(rule,choices,clock,dateFilter){
   const interval=dateFilter(rule.key,clock());
   return [...choices].filter(([,f])=>{
     const name=stem(f);
-    if((!interval||rule.clean)&&/草稿|初稿|未定稿|非最终|非正式|非定稿|待定|作废|废弃|draft|临时|旧版|备份|预览|未完成|非终稿|待审|未最终|非定版|未正式|待修改|修改中|待定稿|待确认|未确认/.test(name))return false;
-    if(interval)return f.time>=interval[0]&&f.time<interval[1];
-    if(rule.key==='最终版')return /最终版|终稿|定稿|(?:^|[^a-z])final(?:$|[^a-z])/.test(name);
-    return name.includes(rule.key);
+    if(interval)return (!rule.clean||!suspicious.test(name))&&f.time>=interval[0]&&f.time<interval[1];
+    return isFinal(name,rule.key);
   }).map(([n])=>n);
 }
 function route(text,action,active,recent){
